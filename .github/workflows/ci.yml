@@ -2,7 +2,7 @@
 # Integracion Continua (CI) del microservicio despacho.
 #
 # Se ejecuta automaticamente en:
-#   - cada push a la rama develop  (rama de integracion del equipo)
+#   - cada push a develop (rama de integracion) y a main (rama de produccion)
 #   - cada pull request hacia main (rama de produccion) y hacia develop
 #
 # Objetivo: que ningun cambio llegue a develop ni a main sin haber compilado
@@ -13,7 +13,7 @@ name: CI - despacho
 
 on:
   push:
-    branches: [develop]
+    branches: [main, develop]
   pull_request:
     branches: [main, develop]
   workflow_dispatch:
@@ -81,3 +81,40 @@ jobs:
       # La publicacion a ECR y el despliegue ocurren en deploy-eks.yml (CD).
       - name: Construir imagen
         run: docker build -t despacho:${{ github.sha }} .
+
+  despliegue-simulado:
+    name: Despliegue en entorno simulado
+    needs: docker-build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clonar repositorio
+        uses: actions/checkout@v4
+
+      - name: Clonar el microservicio venta
+        run: git clone --depth 1 https://github.com/maxhernandezg/msv_ventas.git ../msv_ventas
+
+      - name: Preparar variables de entorno
+        run: cp .env.example .env
+
+      - name: Levantar el stack
+        run: docker compose up -d --build
+
+      - name: Verificar que ambos servicios responden
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fs http://localhost:8080/api/v1/ventas > /dev/null && curl -fs http://localhost:8081/api/v1/despachos > /dev/null; then
+              echo "Stack arriba"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Los servicios no respondieron a tiempo"
+          exit 1
+
+      - name: Mostrar logs si falla
+        if: failure()
+        run: docker compose logs
+
+      - name: Apagar el stack
+        if: always()
+        run: docker compose down -v

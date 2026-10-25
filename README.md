@@ -17,7 +17,7 @@ Ambos integrantes figuran como *code owners* del repositorio
 (`.github/CODEOWNERS`), por lo que GitHub solicita automaticamente su
 revision en cada Pull Request.
 
-Asignatura **DOY0101 — Ingenieria DevOps** · Evaluacion Parcial N°1 ·
+Asignatura **DOY0101 — Ingenieria DevOps** · Evaluacion Parcial N°2 ·
 Repositorio: `maxhernandezg/msv-despacho`
 
 ---
@@ -61,7 +61,7 @@ validar varios cambios antes de desplegar.
 
 | Rama | Proposito | Nace de | Se integra a | Automatizacion asociada |
 |------|-----------|---------|--------------|-------------------------|
-| `main` | Codigo en produccion (desplegado en EKS) | — | — | `CD` (build, push a ECR, deploy a EKS) |
+| `main` | Codigo en produccion (desplegado en EKS) | — | — | `CI` en cada push + `CD` (build, push a ECR, deploy a EKS) |
 | `develop` | Integracion del trabajo del equipo | `main` | `main` | `CI` en cada push |
 | `feature/pipeline-ci` | Pipeline de integracion continua | `develop` | `develop` | `CI` en el Pull Request |
 | `feature/documentacion-git` | Convenciones y guia de buenas practicas | `develop` | `develop` | `CI` en el Pull Request |
@@ -103,8 +103,44 @@ El repositorio tiene dos workflows con responsabilidades separadas:
 
 | Workflow | Archivo | Se dispara con | Que hace | Etapa |
 |----------|---------|----------------|----------|-------|
-| **CI - despacho** | `.github/workflows/ci.yml` | push a `develop`, pull request a `main` y a `develop` | Compila con JDK 17, ejecuta las pruebas (`./mvnw verify`), publica el reporte como artefacto y valida la construccion de la imagen Docker | Integracion continua |
+| **CI - despacho** | `.github/workflows/ci.yml` | push a `main` y a `develop`, pull request a `main` y a `develop` | Compila con JDK 17, ejecuta las pruebas, analiza el codigo en SonarCloud, valida la construccion de la imagen Docker y levanta el stack completo en un entorno simulado | Integracion continua |
 | **CD - despacho** | `.github/workflows/deploy-eks.yml` | push a `main` (merge de un PR) | Construye la imagen, la publica en Amazon ECR etiquetada con el SHA del commit y actualiza el Deployment en el cluster EKS | Entrega continua |
+
+El push a `main` tambien dispara el CI: un merge directo o un `hotfix/` integrado
+sin Pull Request igual queda compilado, probado y analizado antes de que el CD
+lo lleve al cluster.
+
+### Etapas del pipeline
+
+| # | Job | Workflow | Depende de | Que ejecuta |
+|---|-----|----------|------------|-------------|
+| 1 | `build-test` | CI | — | JDK 17 Temurin con cache de Maven y `./mvnw -B verify`: compilacion, pruebas unitarias con **JUnit 5 y Mockito** y reporte de cobertura con **JaCoCo** (`jacoco-maven-plugin`, fase `verify`). Publica `target/surefire-reports/` como artefacto `reporte-pruebas-despacho` |
+| 2 | `analisis-seguridad` | CI | `build-test` | Analisis estatico en **SonarCloud** (`sonar:sonar`) sobre el proyecto `maxhernandezg_msv-despacho`, con `-Dsonar.qualitygate.wait=true`: el job espera el veredicto del **quality gate** y falla si no se cumple |
+| 3 | `docker-build` | CI | `build-test` + `analisis-seguridad` | `docker build` de la imagen etiquetada con el SHA del commit. Valida que el `Dockerfile` multi-stage construye; no publica la imagen |
+| 4 | `despliegue-simulado` | CI | `docker-build` | Clona el repositorio hermano `msv_ventas`, genera el `.env` desde `.env.example` y levanta el stack con `docker compose up -d --build`. Verifica con `curl` que `venta` (8080) y `despacho` (8081) responden, muestra `docker compose logs` si falla y apaga el stack con `docker compose down -v` |
+| 5 | `build-push-deploy` | CD | CI en verde sobre `main` | Publica la imagen en Amazon ECR (`:<sha>` y `:latest`), aplica `k8s/despacho.yaml`, hace `kubectl set image` con el SHA y espera el `rollout status` |
+
+El escaneo de dependencias corre fuera de los workflows: **Dependabot**
+(`.github/dependabot.yml`) revisa semanalmente las dependencias Maven y las
+versiones de las propias actions, y abre un Pull Request por cada actualizacion.
+Las versiones mayores quedan excluidas porque rompen la compilacion (el salto de
+`spring-boot` 3.4.4 a 4.x), de modo que cada PR de Dependabot entra al mismo CI
+con posibilidades reales de quedar en verde.
+
+**Cadena de dependencias.** Los jobs se ejecutan en serie mediante `needs`, no en
+paralelo, y cada uno es condicion del siguiente:
+
+```
+build-test ──► analisis-seguridad ──► docker-build ──► despliegue-simulado
+                                                              │
+                                              merge a main ──► build-push-deploy (CD)
+```
+
+La consecuencia practica es que la calidad bloquea la entrega: si las pruebas
+fallan no se ejecuta el analisis; si el **quality gate de SonarCloud falla no se
+construye la imagen**, no se levanta el entorno simulado y no hay nada que el CD
+pueda desplegar. No existe ninguna ruta que llegue a ECR o a EKS sin haber
+pasado por la compilacion, las pruebas y el analisis de codigo.
 
 **Rol en el proceso CI/CD.** El workflow de CI es la barrera de calidad: se
 ejecuta en un runner efimero de GitHub (entorno limpio en la nube), por lo que
@@ -121,6 +157,19 @@ ambiente desplegado sin intervencion manual.
 > Con `DEPLOY_EKS=true` y las credenciales del Learner Lab vigentes
 > (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`) el
 > despliegue se ejecuta; en caso contrario se omite y el pipeline no falla.
+
+### Trazabilidad y calidad
+
+Cada cambio se puede seguir desde el commit hasta el pod en ejecucion:
+
+| Mecanismo | Donde esta | Que garantiza |
+|-----------|------------|---------------|
+| **Imagen etiquetada con el SHA** | `deploy-eks.yml` publica `despacho:${{ github.sha }}` junto a `:latest` | El tag de la imagen que corre en el cluster identifica el commit exacto que la origino. `kubectl describe pod` responde que codigo esta desplegado, y volver atras es apuntar al SHA anterior |
+| **Rollout controlado** | `kubectl set image` + `kubectl rollout status --timeout=180s` sobre un Deployment con `RollingUpdate` (`maxSurge: 0`, `maxUnavailable: 1`) | El despliegue reemplaza los pods de a uno y el job falla si el nuevo pod no pasa su `readinessProbe` dentro del tiempo limite, dejando el rollout detenido en vez de publicar una version rota |
+| **Reporte de pruebas como artefacto** | `build-test` sube `target/surefire-reports/` con `if: always()` | El detalle de cada prueba queda descargable desde la ejecucion del workflow, tambien cuando el job fallo, que es justo cuando se necesita |
+| **Quality gate bloqueante** | `analisis-seguridad` con `-Dsonar.qualitygate.wait=true` | El umbral de calidad y seguridad de SonarCloud es una condicion de la cadena, no un informe opcional: si no se cumple, el pipeline se corta |
+| **Cobertura medida** | JaCoCo en la fase `verify`, reportada a SonarCloud | La cobertura se calcula en cada ejecucion y entra en el veredicto del quality gate |
+| **Revision por Pull Request** | `.github/CODEOWNERS`, `PULL_REQUEST_TEMPLATE.md` y merge `--no-ff` | Ningun cambio entra a `develop` ni a `main` sin la revision del otro integrante y con el CI en verde. El merge commit deja en el historial el punto de integracion, su PR y el resultado del pipeline |
 
 ---
 
@@ -178,14 +227,16 @@ _(completar)_
    └─────────┬───────────┘           │ Lambda consumidor   │
              ▼                        └─────────────────────┘
    ┌─────────────────────┐
-   │ MySQL (pod)         │
+   │ PostgreSQL (pod)    │
    └─────────────────────┘
        (todo en EKS)
 ```
 
 - **Clúster:** AWS EKS (`innovatech-eks`), Kubernetes 1.35.
 - **Microservicios:** `despacho` (8081) y `venta` (8080), Spring Boot.
-- **Base de datos:** MySQL como pod dentro del clúster.
+- **Base de datos:** PostgreSQL 16 como pod dentro del clúster (puerto 5432,
+  base `innovatech`), compartida por ambos microservicios y respaldada por un
+  `PersistentVolumeClaim`.
 - **Frontend:** React + nginx (reverse proxy a los microservicios).
 - **Serverless:** ver [`serverless/README.md`](serverless/README.md).
 
@@ -196,10 +247,15 @@ _(completar)_
 | Capa | Tecnología |
 |------|-----------|
 | Lenguaje | Java 17 (Spring Boot) |
+| Base de datos | PostgreSQL 16 (puerto 5432, base `innovatech`) |
+| Pruebas | JUnit 5, Mockito, H2 en memoria |
 | Contenedores | Docker (multi-stage) |
+| Orquestación local | Docker Compose |
 | Orquestación | Kubernetes — AWS EKS |
 | Registro de imágenes | Amazon ECR |
 | CI/CD | GitHub Actions |
+| Calidad de código | SonarCloud (quality gate), JaCoCo |
+| Dependencias | Dependabot |
 | Serverless | AWS Lambda, SQS, API Gateway |
 | Observabilidad | CloudWatch Container Insights |
 
@@ -211,15 +267,17 @@ _(completar)_
 msv-despacho/
 ├── .github/
 │   ├── workflows/
-│   │   ├── ci.yml          # CI: build + pruebas (push a develop, PR a main)
+│   │   ├── ci.yml          # CI: build + pruebas + Sonar + imagen + stack simulado
 │   │   └── deploy-eks.yml  # CD: build → push ECR → deploy EKS (push a main)
 │   ├── ISSUE_TEMPLATE/     # Plantillas de issues
 │   ├── PULL_REQUEST_TEMPLATE.md
+│   ├── dependabot.yml      # Escaneo semanal de dependencias
 │   └── CODEOWNERS          # Revisores automaticos de cada PR
 ├── docs/
 │   └── bitacora-git.md     # Trazabilidad del flujo colaborativo
 ├── k8s/
-│   └── despacho.yaml       # Deployment + Service + HPA
+│   ├── despacho.yaml       # Deployment + Service + HPA del microservicio
+│   └── postgres.yaml       # Namespace + PVC + Deployment + Service de la base
 ├── serverless/             # Capa serverless (Lambda + SQS + API Gateway)
 │   ├── provision.sh        # IaC: provisiona todo (idempotente)
 │   ├── teardown.sh         # Borra la capa serverless
@@ -228,29 +286,74 @@ msv-despacho/
 ├── src/
 │   ├── main/               # Código fuente Spring Boot
 │   └── test/               # Pruebas automatizadas (H2 en memoria)
+├── .dockerignore           # Excluye del contexto de build lo que no va en la imagen
+├── .env.example            # Plantilla de variables (el .env real no se versiona)
 ├── .gitignore
 ├── CONTRIBUTING.md         # Guia de buenas practicas del repositorio
 ├── Dockerfile              # Imagen del microservicio (multi-stage, Maven + JRE)
+├── docker-compose.yml      # Stack local: postgres + venta + despacho
 ├── mvnw / .mvn/            # Maven Wrapper (misma version de Maven para todos)
 └── pom.xml                 # Dependencias Maven
 ```
 
 ---
 
-## 🐳 Construir y correr en local
+## 🐳 Levantar el stack completo en local
+
+`docker-compose.yml` levanta los tres contenedores del sistema: la base
+**PostgreSQL 16**, el microservicio `venta` (8080) y el microservicio `despacho`
+(8081). Como el stack incluye los dos microservicios, ambos repositorios deben
+estar clonados **como carpetas hermanas**:
+
+```
+Ingenieria Devops/
+├── msv-despacho/     # este repositorio
+└── msv_ventas/       # https://github.com/maxhernandezg/msv_ventas.git
+```
 
 ```bash
-# Construir la imagen
+# 1. Clonar los dos repositorios uno al lado del otro
+git clone https://github.com/maxhernandezg/msv-despacho.git
+git clone https://github.com/maxhernandezg/msv_ventas.git
+
+# 2. Crear el archivo de variables a partir de la plantilla
+cd msv-despacho
+cp .env.example .env
+
+# 3. Construir las imagenes y levantar el stack
+docker compose up --build
+```
+
+Los microservicios esperan a que el `healthcheck` de la base (`pg_isready`)
+pase antes de arrancar, por lo que el primer `up` tarda algo mas.
+
+```bash
+docker compose ps        # estado de los tres contenedores
+docker compose logs -f   # seguir los logs
+docker compose down      # apagar (agregar -v para borrar tambien los datos)
+```
+
+Endpoints: `GET http://localhost:8081/api/v1/despachos` y
+`GET http://localhost:8080/api/v1/ventas`.
+
+> **`.env` no se versiona.** Esta en `.gitignore` y contiene las credenciales de
+> la base. Lo que se versiona es `.env.example`, con los valores de ejemplo para
+> desarrollo local. Es el mismo archivo que el job `despliegue-simulado` del CI
+> genera con `cp .env.example .env` antes de levantar el stack.
+
+### Solo el microservicio despacho
+
+```bash
 docker build -t despacho:local .
 
-# Correr (requiere una MySQL accesible)
 docker run -p 8081:8081 \
-  -e DB_ENDPOINT=<host-mysql> -e DB_PORT=3306 \
-  -e DB_NAME=despacho_db -e DB_USERNAME=root -e DB_PASSWORD=<pass> \
+  -e DB_ENDPOINT=<host-postgres> -e DB_PORT=5432 \
+  -e DB_NAME=innovatech -e DB_USERNAME=postgres -e DB_PASSWORD=<pass> \
   despacho:local
 ```
 
-Endpoint principal: `GET http://localhost:8081/api/v1/despachos`
+La imagen corre como el usuario sin privilegios `spring` (UID 1001), no como
+`root`.
 
 ---
 
@@ -263,11 +366,42 @@ Endpoint principal: `GET http://localhost:8081/api/v1/despachos`
   aws eks update-kubeconfig --region us-east-1 --name innovatech-eks
   ```
 
-### Desplegar
+### Crear el Secret de la base (una sola vez)
+
+La contraseña de PostgreSQL **no está en ningún manifiesto**: tanto
+`k8s/postgres.yaml` como `k8s/despacho.yaml` la leen del Secret
+`db-credentials`, que hay que crear a mano antes del primer `apply`:
+
 ```bash
+# El namespace también lo declara k8s/postgres.yaml; crearlo aquí es idempotente
+kubectl create namespace innovatech
+
+kubectl create secret generic db-credentials \
+  --from-literal=password=<clave> -n innovatech
+```
+
+Si se aplican los manifiestos antes de crear el Secret, los pods quedan en
+`CreateContainerConfigError` hasta que exista; al crearlo, el kubelet reintenta
+y arrancan solos.
+
+### Desplegar
+
+```bash
+# Base de datos: Namespace innovatech + PVC + Deployment + Service "postgres"
+kubectl apply -f k8s/postgres.yaml
+kubectl rollout status deployment/postgres -n innovatech
+
+# Microservicio: Deployment + Service + HPA
 kubectl apply -f k8s/despacho.yaml
 kubectl rollout status deployment/despacho -n innovatech
 ```
+
+`k8s/postgres.yaml` contiene, en un solo archivo, el `Namespace` `innovatech`,
+el `PersistentVolumeClaim` de 5 Gi que conserva los datos entre reinicios del
+pod, el `Deployment` de `postgres:16` con su `readinessProbe` (`pg_isready`) y
+el `Service` ClusterIP. El Service se llama exactamente **`postgres`** porque es
+el valor que los Deployment de `venta` y `despacho` ya traen en su variable
+`DB_ENDPOINT`: la resolución es por DNS interno del clúster (CoreDNS).
 
 El microservicio queda como `despacho-service:8081` (ClusterIP), consumido por
 el frontend vía DNS interno del clúster (CoreDNS).

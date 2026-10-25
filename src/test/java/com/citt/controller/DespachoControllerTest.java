@@ -18,6 +18,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -125,7 +126,8 @@ class DespachoControllerTest {
         // Act
         var resultado = mockMvc.perform(put("/api/v1/despachos/5")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"patenteCamion\":\"NUEVA22\",\"intento\":3,\"despachado\":true}"));
+                .content("{\"fechaDespacho\":\"2025-06-15\",\"patenteCamion\":\"NUEVA22\",\"intento\":3,"
+                        + "\"direccionCompra\":\"Direccion nueva 2\",\"despachado\":true}"));
 
         // Assert
         resultado.andExpect(status().isOk())
@@ -145,11 +147,68 @@ class DespachoControllerTest {
         // Act
         var resultado = mockMvc.perform(put("/api/v1/despachos/99")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"patenteCamion\":\"ZZZZ99\"}"));
+                .content("{\"fechaDespacho\":\"2025-06-15\",\"patenteCamion\":\"ZZZZ99\","
+                        + "\"direccionCompra\":\"Direccion nueva 2\"}"));
 
         // Assert
         resultado.andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.message").value("Despacho no encontrado con ID: 99"));
+    }
+
+    @Test
+    @DisplayName("PUT sin fecha de despacho debe responder 400 y no llegar al servicio")
+    void actualizarDespachoSinFechaDebeDevolver400() throws Exception {
+        // Arrange
+        String cuerpoSinFecha = "{\"patenteCamion\":\"NUEVA22\",\"direccionCompra\":\"Direccion nueva 2\"}";
+
+        // Act
+        var resultado = mockMvc.perform(put("/api/v1/despachos/5")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(cuerpoSinFecha));
+
+        // Assert
+        resultado.andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Error de validación"))
+                .andExpect(jsonPath("$.errors.fechaDespacho").value("Fecha de despacho es obligatoria"));
+        verify(despachoService, never()).updateDespacho(eq(5L), any(Despacho.class));
+    }
+
+    @Test
+    @DisplayName("PUT con la direccion en blanco debe responder 400 y no llegar al servicio")
+    void actualizarDespachoConDireccionEnBlancoDebeDevolver400() throws Exception {
+        // Arrange
+        String cuerpoConDireccionEnBlanco = "{\"fechaDespacho\":\"2025-06-15\",\"patenteCamion\":\"NUEVA22\","
+                + "\"direccionCompra\":\"   \"}";
+
+        // Act
+        var resultado = mockMvc.perform(put("/api/v1/despachos/5")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(cuerpoConDireccionEnBlanco));
+
+        // Assert
+        resultado.andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Error de validación"))
+                .andExpect(jsonPath("$.errors.direccionCompra").value("La dirección es obligatoria"));
+        verify(despachoService, never()).updateDespacho(eq(5L), any(Despacho.class));
+    }
+
+    @Test
+    @DisplayName("PUT con el cuerpo vacio debe responder 400 informando los dos campos obligatorios")
+    void actualizarDespachoConCuerpoVacioDebeDevolver400ConLosDosCampos() throws Exception {
+        // Arrange
+        String cuerpoVacio = "{}";
+
+        // Act
+        var resultado = mockMvc.perform(put("/api/v1/despachos/5")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(cuerpoVacio));
+
+        // Assert
+        resultado.andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.length()").value(2))
+                .andExpect(jsonPath("$.errors.fechaDespacho").value("Fecha de despacho es obligatoria"))
+                .andExpect(jsonPath("$.errors.direccionCompra").value("La dirección es obligatoria"));
+        verify(despachoService, never()).updateDespacho(eq(5L), any(Despacho.class));
     }
 
     @Test
