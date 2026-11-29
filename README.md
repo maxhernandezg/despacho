@@ -462,6 +462,57 @@ Las credenciales de Grafana salen de `GRAFANA_USER` y `GRAFANA_PASSWORD` del
 
 ---
 
+### 📝 Logs
+
+Las métricas avisan de que algo va mal; los logs explican **por qué**. El
+servicio emite sus registros en formato **ECS** mediante el soporte de logging
+estructurado que Spring Boot trae de serie, sin dependencias adicionales:
+
+```properties
+logging.structured.format.console=ecs
+logging.structured.format.file=ecs
+logging.file.name=/var/log/app/despacho.json
+logging.structured.ecs.service.name=${spring.application.name}
+logging.structured.ecs.service.environment=${ENTORNO:local}
+```
+
+Cada línea es un objeto JSON —con marca de tiempo, nivel, servicio, entorno y
+mensaje— en lugar de texto plano que habría que desarmar con expresiones
+regulares:
+
+```json
+{"@timestamp":"2026-11-29T21:39:54.177Z","log":{"level":"WARN",
+ "logger":"com.citt.persistence.services.DespachoServiceImpl"},
+ "service":{"name":"despacho","environment":"local"},
+ "message":"Intento de eliminar un despacho inexistente id=7777"}
+```
+
+Las operaciones que **cambian estado** se registran en `INFO` (alta,
+actualización y baja, con el identificador afectado) y los intentos sobre
+registros inexistentes en `WARN`. No se vuelcan cuerpos de petición completos ni
+datos personales.
+
+> El `Dockerfile` crea `/var/log/app` y se lo asigna al usuario `1001`. Sin eso
+> el contenedor —que **no** corre como root— falla al abrir el fichero con
+> `java.io.FileNotFoundException: /var/log/app/despacho.json (Permission denied)`.
+
+**Centralización.** Los dos microservicios escriben a un volumen compartido que
+lee **Promtail**, que interpreta el JSON, promueve `nivel` y `servicio` a
+etiquetas y envía las líneas a **Loki**. Grafana consulta Loki como un origen de
+datos más, de modo que los logs se leen **junto a las métricas, en el mismo
+tablero y sobre el mismo rango de tiempo**, sin entrar contenedor por contenedor
+con `docker compose logs`.
+
+| Consulta LogQL | Qué entrega |
+|----------------|-------------|
+| `{job="microservicios"}` | Flujo completo de ambos servicios |
+| `{servicio="despacho", nivel="WARN"}` | Solo las advertencias de este servicio |
+| `sum by (servicio, nivel) (count_over_time({job="microservicios", nivel=~"WARN\|ERROR"}[1m]))` | Advertencias y errores por minuto: es el panel del tablero |
+
+La retención es de **72 horas** (`retention_period` en
+`observabilidad/loki/loki.yml`): alcanza para investigar un incidente reciente
+sin que el volumen crezca sin control en un entorno de desarrollo.
+
 ## ☁️ Despliegue en el clúster EKS
 
 ### Entorno desplegado
