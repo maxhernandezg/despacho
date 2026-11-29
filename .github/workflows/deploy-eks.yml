@@ -61,6 +61,10 @@ jobs:
         env:
           IMAGE_TAG: ${{ github.sha }}
         run: |
+          if [ -z "$DB_PASSWORD" ]; then
+            echo "El secreto DB_PASSWORD esta vacio: PostgreSQL no puede inicializarse" >&2
+            exit 1
+          fi
           kubectl apply -f k8s/postgres.yaml
           kubectl create secret generic db-credentials \
             --from-literal=password="$DB_PASSWORD" \
