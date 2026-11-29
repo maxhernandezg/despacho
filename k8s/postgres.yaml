@@ -100,9 +100,11 @@ spec:
             initialDelaySeconds: 15
             periodSeconds: 10
       volumes:
+        # El Learner Lab no permite asociar un rol de IAM al controlador EBS CSI,
+        # por lo que el PersistentVolumeClaim no llega a aprovisionarse. Se deja
+        # almacenamiento efimero: la base funciona pero no sobrevive al pod.
         - name: datos
-          persistentVolumeClaim:
-            claimName: postgres-data
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service
