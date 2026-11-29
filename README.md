@@ -198,15 +198,29 @@ Conforme a las indicaciones de la evaluacion y a la politica institucional
   GitHub Actions y de los manifiestos de Kubernetes (`k8s/`), configuracion de
   la capa de observabilidad (stack local y agentes de CloudWatch en el cluster)
   y revision de la estructura del repositorio.
+- **Uso dado en esta etapa:** configuracion del logging estructurado y de su
+  centralizacion en Loki, analisis del informe de vulnerabilidades de Snyk y de
+  las actualizaciones de dependencias aplicadas, evaluacion de la migracion a
+  Spring Boot 4 registrada en la rama `intento-sb4`, el umbral de cobertura de
+  JaCoCo y las verificaciones agregadas al script de auditoria.
 - **Validacion:** el equipo reviso, ejecuto y verifico todo el contenido
   generado: los workflows fueron ejecutados en GitHub Actions, las pruebas
   corridas localmente y los manifiestos aplicados sobre el cluster EKS. Los
   mensajes de error, los eventos del planificador y el estado de los pods que
   cita este README fueron tomados de esas ejecuciones, no de una descripcion
   generada.
-- **Sin apoyo de IA:** la eleccion del modelo de ramificacion, las
-  justificaciones tecnicas y las reflexiones individuales de la seccion
-  siguiente son elaboracion propia del equipo.
+- **Alcance del apoyo en la documentacion:** la primera redaccion de varias
+  secciones de este README, incluidas las que explican decisiones tecnicas, se
+  elaboro con apoyo de la herramienta a partir de los hechos observados en las
+  ejecuciones. El equipo reviso cada una, verifico que correspondiera a lo que
+  efectivamente hizo y la reescribio donde no reflejaba su propio razonamiento.
+  Las decisiones en si fueron tomadas por el equipo: que dependencias
+  actualizar, no integrar la migracion a Spring Boot 4, dejar la compuerta de
+  seguridad en rojo en lugar de silenciar los hallazgos, y documentar las
+  limitaciones del entorno en vez de simular un resultado.
+- **Sin apoyo de IA:** las conclusiones y las reflexiones individuales de la
+  seccion siguiente fueron redactadas integramente por cada integrante, sin
+  intervencion de la herramienta en su contenido ni en su redaccion.
 
 ## Conclusiones y reflexiones individuales
 
