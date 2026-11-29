@@ -127,7 +127,7 @@ lo lleve al cluster.
 | # | Job | Workflow | Depende de | Que ejecuta |
 |---|-----|----------|------------|-------------|
 | 1 | `build-test` | CI | — | JDK 17 Temurin con cache de Maven y `./mvnw -B verify`: compilacion, pruebas unitarias con **JUnit 5 y Mockito** y reporte de cobertura con **JaCoCo** (`jacoco-maven-plugin`, fase `verify`). Publica `target/surefire-reports/` como artefacto `reporte-pruebas-despacho` |
-| 2 | `analisis-seguridad` | CI | `build-test` | Tres compuertas en orden dentro del mismo job: `bash scripts/auditoria.sh` (cumplimiento del repositorio), **Snyk** (`snyk/actions/maven@v1.0.0` con `--severity-threshold=high`) sobre las dependencias Maven y analisis estatico en **SonarCloud** (`sonar:sonar`) del proyecto `maxhernandezg_msv-despacho` con `-Dsonar.qualitygate.wait=true`, que espera el veredicto del **quality gate** y falla si no se cumple. Detalle en [✅ Cumplimiento y calidad](#-cumplimiento-y-calidad) |
+| 2 | `analisis-seguridad` | CI | `build-test` | Tres compuertas en orden dentro del mismo job: `bash scripts/auditoria.sh` (cumplimiento del repositorio), **Snyk** (`snyk test --severity-threshold=high`) sobre las dependencias Maven y analisis estatico en **SonarCloud** (`sonar:sonar`) del proyecto `maxhernandezg_msv-despacho` con `-Dsonar.qualitygate.wait=true`, que espera el veredicto del **quality gate** y falla si no se cumple. Detalle en [✅ Cumplimiento y calidad](#-cumplimiento-y-calidad) |
 | 3 | `docker-build` | CI | `build-test` + `analisis-seguridad` | `docker build` de la imagen etiquetada con el SHA del commit. Valida que el `Dockerfile` multi-stage construye; no publica la imagen |
 | 4 | `despliegue-simulado` | CI | `docker-build` | Clona el repositorio hermano `msv_ventas`, genera el `.env` desde `.env.example` y levanta el stack con `docker compose up -d --build`. Verifica con `curl` que `venta` (8080) y `despacho` (8081) responden, publica el **tiempo de despliegue** en el resumen de la ejecucion (`$GITHUB_STEP_SUMMARY`), muestra `docker compose logs` si falla y apaga el stack con `docker compose down -v` |
 | 5 | `build-push-deploy` | CD | CI en verde sobre `main` | Valida que el secreto `DB_PASSWORD` no este vacio y corta el despliegue si lo esta; publica la imagen en Amazon ECR (`:<sha>` y `:latest`); aplica `k8s/postgres.yaml` (Namespace, StorageClass `gp3`, base y Service); crea o actualiza el Secret `db-credentials`; anota el Deployment de la base con el hash de la contrasena para que el cambio de clave propague; aplica `k8s/despacho.yaml`, hace `kubectl set image` con el SHA y espera el `rollout status` con `--timeout=600s`. El detalle de por que cada paso esta ahi: [🧭 Decisiones tecnicas](#-decisiones-técnicas-sustentadas-en-los-datos) |
@@ -752,7 +752,7 @@ ejecutarse:
 | # | Compuerta | Qué revisa | Qué pasa si falla |
 |---|-----------|------------|-------------------|
 | 1 | `bash scripts/auditoria.sh` | Verificaciones de cumplimiento del propio repositorio: que el `Dockerfile` corra con un usuario distinto de `root`; que no haya credenciales en claro en archivos versionados (incluido `.env.example`, del que solo se toleran los valores de ejemplo declarados en el script); que el quality gate de SonarCloud esté en modo bloqueante en `ci.yml`; que Snyk corra con `--severity-threshold=high`; que exista `.github/dependabot.yml`; y que JaCoCo esté declarado en `pom.xml` | Imprime cada verificación con `OK` o `FALLA`, el total de verificaciones ejecutadas y el número de fallas, y sale con código 1. Snyk y SonarCloud no se ejecutan |
-| 2 | `snyk/actions/maven@v1.0.0` con `--severity-threshold=high` | Vulnerabilidades conocidas en el árbol de dependencias Maven. La acción está fijada a un tag de release, no a `@master`, para que el código que corre en el pipeline no cambie sin que el repositorio lo registre | El paso falla y SonarCloud no se ejecuta. Solo cortan el pipeline las vulnerabilidades de severidad alta o crítica: las menores quedan como información |
+| 2 | `snyk test --severity-threshold=high` | Vulnerabilidades conocidas en el árbol de dependencias Maven. Se ejecuta el CLI instalado en el runner y no la acción `snyk/actions/maven`: esa acción corre en su propio contenedor pero recibe el `JAVA_HOME` del runner, una ruta que dentro del contenedor no existe, y Maven aborta antes de resolver el árbol | El paso falla y SonarCloud no se ejecuta. Solo cortan el pipeline las vulnerabilidades de severidad alta o crítica: las menores quedan como información |
 | 3 | `./mvnw -B verify sonar:sonar -Dsonar.qualitygate.wait=true` | Análisis estático en SonarCloud del proyecto `maxhernandezg_msv-despacho`, con la cobertura de JaCoCo generada en la misma fase `verify` | `qualitygate.wait=true` deja el job esperando el veredicto de SonarCloud y lo hace fallar si no se cumple: el umbral de calidad es una condición del pipeline, no un informe que se pueda ignorar |
 
 **Efecto sobre la entrega.** `docker-build` declara
@@ -768,6 +768,54 @@ y abre un Pull Request por cada actualización. Las **versiones mayores quedan
 excluidas** (`update-types: ["version-update:semver-major"]` en `ignore`), de
 modo que cada PR automático entra al mismo CI con posibilidades reales de quedar
 en verde en lugar de llegar roto por un cambio incompatible.
+
+### Lo que la compuerta encontró de verdad
+
+La compuerta de Snyk no quedó como adorno: detuvo el pipeline de este
+repositorio y obligó a corregir dependencias antes de poder continuar.
+
+El proyecto venía con Spring Boot 3.4.4. Con el umbral en `high`, Snyk reportó
+**86 vulnerabilidades abiertas** en el árbol transitivo, **21 de ellas
+críticas**, y entre ellas una inyección de código arbitrario:
+
+```
+Arbitrary Code Injection [CRITICAL] in org.springframework:spring-webmvc@6.2.5
+  introduced by ... > spring-boot-starter-web@3.4.4 > spring-webmvc@6.2.5
+
+Total security issues: 86
+Open: 86 [ 21 CRITICAL  65 HIGH  0 MEDIUM  0 LOW ]
+```
+
+El job quedó en rojo y, por el encadenamiento con `needs` descrito arriba,
+`docker-build` y `despliegue-simulado` quedaron en `skipped`: no se construyó
+imagen ni se levantó el entorno simulado. Es el comportamiento buscado, y
+disparado por una falla real en lugar de por un caso preparado.
+
+**Primera corrección: el parent a 3.5.16.** Trae Spring Framework 6.2.19
+—catorce parches por delante de la 6.2.5 reportada—, Tomcat 10.1.55 y Jackson
+2.21.4. Los hallazgos bajaron de **86 a 46** y la inyección de código arbitrario
+desapareció.
+
+Se mantuvo deliberadamente la rama 3.x. Dependabot había propuesto la 4.1.1,
+pero Spring Boot 4 reubica anotaciones de prueba como `@WebMvcTest` y la
+compilación falló con `symbol: class WebMvcTest`. Un salto de versión mayor es
+una migración con cambios de código, no una actualización de seguridad, y es
+justamente la razón por la que `dependabot.yml` excluye
+`version-update:semver-major`.
+
+**Segunda corrección: las dependencias que el parent no estaba gobernando.** El
+informe de Snyk sobre las 46 restantes dejó ver un defecto que no era de
+seguridad sino de consistencia: `spring-boot-starter-data-jpa` tenía
+`<version>3.4.3</version>` escrito a mano, de modo que el starter de JPA corría
+en una línea de Spring Boot distinta a la del resto del proyecto. Se quitó esa
+versión fija para que la herede del parent. Junto con eso se subió `springdoc`
+de 2.7.0 a 2.8.17 y se sobrescribieron dos versiones que el parent fija por
+debajo de su último parche, mediante propiedades:
+
+```xml
+<postgresql.version>42.7.15</postgresql.version>
+<micrometer.version>1.16.9</micrometer.version>
+```
 
 ---
 
