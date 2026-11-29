@@ -28,7 +28,7 @@ spec:
       labels:
         app: despacho
     spec:
-      # Obliga a repartir las replicas entre las 2 zonas: si cae una AZ, la otra sigue sirviendo.
+      # Obliga a repartir las replicas entre zonas: si cae una AZ, las demas siguen sirviendo.
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: topology.kubernetes.io/zone

@@ -4,7 +4,9 @@ Microservicio **despacho** (Spring Boot) del sistema de gestión de despachos de
 **Innovatech**, desplegado en un clúster **Kubernetes (AWS EKS)** con pipeline
 **CI/CD** automatizado, una capa **serverless** (Lambda + SQS + API Gateway) y
 una capa de **observabilidad** (Micrometer + Prometheus + Grafana en local,
-CloudWatch Container Insights en el clúster).
+CloudWatch Logs y los agentes de Container Insights en el clúster, con las
+restricciones de permisos descritas en
+[🚧 Limitaciones del entorno del laboratorio](#-limitaciones-del-entorno-del-laboratorio)).
 
 ---
 
@@ -26,6 +28,7 @@ La Evaluacion Parcial N°3 agrega sobre el mismo repositorio la capa de
 observabilidad y las compuertas de cumplimiento del pipeline: ver
 [📊 Observabilidad](#-observabilidad),
 [🔭 Observabilidad en la nube](#-observabilidad-en-la-nube-eks--cloudwatch),
+[🚧 Limitaciones del entorno del laboratorio](#-limitaciones-del-entorno-del-laboratorio),
 [✅ Cumplimiento y calidad](#-cumplimiento-y-calidad) y
 [🧭 Decisiones técnicas sustentadas en los datos](#-decisiones-técnicas-sustentadas-en-los-datos).
 
@@ -127,7 +130,7 @@ lo lleve al cluster.
 | 2 | `analisis-seguridad` | CI | `build-test` | Tres compuertas en orden dentro del mismo job: `bash scripts/auditoria.sh` (cumplimiento del repositorio), **Snyk** (`snyk/actions/maven@v1.0.0` con `--severity-threshold=high`) sobre las dependencias Maven y analisis estatico en **SonarCloud** (`sonar:sonar`) del proyecto `maxhernandezg_msv-despacho` con `-Dsonar.qualitygate.wait=true`, que espera el veredicto del **quality gate** y falla si no se cumple. Detalle en [✅ Cumplimiento y calidad](#-cumplimiento-y-calidad) |
 | 3 | `docker-build` | CI | `build-test` + `analisis-seguridad` | `docker build` de la imagen etiquetada con el SHA del commit. Valida que el `Dockerfile` multi-stage construye; no publica la imagen |
 | 4 | `despliegue-simulado` | CI | `docker-build` | Clona el repositorio hermano `msv_ventas`, genera el `.env` desde `.env.example` y levanta el stack con `docker compose up -d --build`. Verifica con `curl` que `venta` (8080) y `despacho` (8081) responden, publica el **tiempo de despliegue** en el resumen de la ejecucion (`$GITHUB_STEP_SUMMARY`), muestra `docker compose logs` si falla y apaga el stack con `docker compose down -v` |
-| 5 | `build-push-deploy` | CD | CI en verde sobre `main` | Publica la imagen en Amazon ECR (`:<sha>` y `:latest`), aplica `k8s/despacho.yaml`, hace `kubectl set image` con el SHA y espera el `rollout status` |
+| 5 | `build-push-deploy` | CD | CI en verde sobre `main` | Valida que el secreto `DB_PASSWORD` no este vacio y corta el despliegue si lo esta; publica la imagen en Amazon ECR (`:<sha>` y `:latest`); aplica `k8s/postgres.yaml` (Namespace, StorageClass `gp3`, base y Service); crea o actualiza el Secret `db-credentials`; anota el Deployment de la base con el hash de la contrasena para que el cambio de clave propague; aplica `k8s/despacho.yaml`, hace `kubectl set image` con el SHA y espera el `rollout status` con `--timeout=600s`. El detalle de por que cada paso esta ahi: [🧭 Decisiones tecnicas](#-decisiones-técnicas-sustentadas-en-los-datos) |
 
 El escaneo de dependencias corre fuera de los workflows: **Dependabot**
 (`.github/dependabot.yml`) revisa semanalmente las dependencias Maven y las
@@ -176,7 +179,7 @@ Cada cambio se puede seguir desde el commit hasta el pod en ejecucion:
 | Mecanismo | Donde esta | Que garantiza |
 |-----------|------------|---------------|
 | **Imagen etiquetada con el SHA** | `deploy-eks.yml` publica `despacho:${{ github.sha }}` junto a `:latest` | El tag de la imagen que corre en el cluster identifica el commit exacto que la origino. `kubectl describe pod` responde que codigo esta desplegado, y volver atras es apuntar al SHA anterior |
-| **Rollout controlado** | `kubectl set image` + `kubectl rollout status --timeout=180s` sobre un Deployment con `RollingUpdate` (`maxSurge: 0`, `maxUnavailable: 1`) | El despliegue reemplaza los pods de a uno y el job falla si el nuevo pod no pasa su `readinessProbe` dentro del tiempo limite, dejando el rollout detenido en vez de publicar una version rota |
+| **Rollout controlado** | `kubectl set image` + `kubectl rollout status --timeout=600s` sobre un Deployment con `RollingUpdate` (`maxSurge: 0`, `maxUnavailable: 1`) | El despliegue reemplaza los pods de a uno y el job falla si el nuevo pod no pasa su `readinessProbe` dentro del tiempo limite, dejando el rollout detenido en vez de publicar una version rota. El limite subio de 180 s a 600 s por los contenedores init que inyecta el complemento de observabilidad: ver [🧭 Decisiones tecnicas](#-decisiones-técnicas-sustentadas-en-los-datos) |
 | **Reporte de pruebas como artefacto** | `build-test` sube `target/surefire-reports/` con `if: always()` | El detalle de cada prueba queda descargable desde la ejecucion del workflow, tambien cuando el job fallo, que es justo cuando se necesita |
 | **Quality gate bloqueante** | `analisis-seguridad` con `-Dsonar.qualitygate.wait=true` | El umbral de calidad y seguridad de SonarCloud es una condicion de la cadena, no un informe opcional: si no se cumple, el pipeline se corta |
 | **Cobertura medida** | JaCoCo en la fase `verify`, reportada a SonarCloud | La cobertura se calcula en cada ejecucion y entra en el veredicto del quality gate |
@@ -192,10 +195,15 @@ Conforme a las indicaciones de la evaluacion y a la politica institucional
 - **Herramienta utilizada:** Claude (Anthropic), asistente de codigo.
 - **Uso dado:** apoyo en la redaccion y formato de la documentacion tecnica
   (este README y `CONTRIBUTING.md`), configuracion de los archivos YAML de
-  GitHub Actions y revision de la estructura del repositorio.
+  GitHub Actions y de los manifiestos de Kubernetes (`k8s/`), configuracion de
+  la capa de observabilidad (stack local y agentes de CloudWatch en el cluster)
+  y revision de la estructura del repositorio.
 - **Validacion:** el equipo reviso, ejecuto y verifico todo el contenido
-  generado: los workflows fueron ejecutados en GitHub Actions y las pruebas
-  corridas localmente antes de integrarse.
+  generado: los workflows fueron ejecutados en GitHub Actions, las pruebas
+  corridas localmente y los manifiestos aplicados sobre el cluster EKS. Los
+  mensajes de error, los eventos del planificador y el estado de los pods que
+  cita este README fueron tomados de esas ejecuciones, no de una descripcion
+  generada.
 - **Sin apoyo de IA:** la eleccion del modelo de ramificacion, las
   justificaciones tecnicas y las reflexiones individuales de la seccion
   siguiente son elaboracion propia del equipo.
@@ -243,11 +251,15 @@ _(completar)_
        (todo en EKS)
 ```
 
-- **Clúster:** AWS EKS (`innovatech-eks`), Kubernetes 1.35.
+- **Clúster:** AWS EKS (`innovatech-eks`), Kubernetes 1.37, 3 nodos
+  `t3.medium` repartidos en tres zonas de disponibilidad.
 - **Microservicios:** `despacho` (8081) y `venta` (8080), Spring Boot.
 - **Base de datos:** PostgreSQL 16 como pod dentro del clúster (puerto 5432,
-  base `innovatech`), compartida por ambos microservicios y respaldada por un
-  `PersistentVolumeClaim`.
+  base `innovatech`), compartida por ambos microservicios. En este entorno corre
+  con almacenamiento efímero (`emptyDir`): el `PersistentVolumeClaim` no llega a
+  aprovisionarse porque el laboratorio no permite dar permisos al controlador
+  EBS CSI (ver
+  [🚧 Limitaciones del entorno del laboratorio](#-limitaciones-del-entorno-del-laboratorio)).
 - **Frontend:** React + nginx (reverse proxy a los microservicios).
 - **Serverless:** ver [`serverless/README.md`](serverless/README.md).
 
@@ -270,7 +282,7 @@ _(completar)_
 | Serverless | AWS Lambda, SQS, API Gateway |
 | Métricas de la aplicación | Micrometer + Spring Boot Actuator (`/actuator/prometheus`) |
 | Observabilidad local | Prometheus, Grafana, cAdvisor |
-| Observabilidad en la nube | CloudWatch Container Insights (modo OTel), CloudWatch Logs |
+| Observabilidad en la nube | CloudWatch Logs (plano de control), agentes de Container Insights en modo OTel |
 
 ---
 
@@ -290,7 +302,7 @@ msv-despacho/
 │   └── bitacora-git.md     # Trazabilidad del flujo colaborativo
 ├── k8s/
 │   ├── despacho.yaml       # Deployment + Service + HPA del microservicio
-│   └── postgres.yaml       # Namespace + PVC + Deployment + Service de la base
+│   └── postgres.yaml       # Namespace + StorageClass gp3 + PVC + Deployment + Service
 ├── observabilidad/         # Configuracion de la capa de metricas
 │   ├── prometheus.yml      # Targets y scrape_interval de 15s
 │   └── grafana/provisioning/
@@ -438,6 +450,23 @@ Las credenciales de Grafana salen de `GRAFANA_USER` y `GRAFANA_PASSWORD` del
 
 ## ☁️ Despliegue en el clúster EKS
 
+### Entorno desplegado
+
+| Elemento | Valor |
+|----------|-------|
+| Cuenta AWS | `159719490741` (AWS Academy Learner Lab) |
+| Región | `us-east-1` |
+| Clúster | `innovatech-eks`, Kubernetes 1.37 |
+| Grupo de nodos | `innovatech-nodes`: 3× EC2 `t3.medium` en tres zonas de disponibilidad |
+| Rol del plano de control | `LabEksClusterRole` |
+| Rol de los nodos | `LabEksNodeRole` (ver [🚧 Limitaciones](#-limitaciones-del-entorno-del-laboratorio)) |
+| Namespace de la aplicación | `innovatech` |
+
+Las credenciales del laboratorio son temporales y su política es fija: no se
+pueden ampliar desde la cuenta del alumno. Eso condiciona parte del diseño y
+está documentado en
+[🚧 Limitaciones del entorno del laboratorio](#-limitaciones-del-entorno-del-laboratorio).
+
 ### Requisitos
 - `aws` CLI con credenciales del AWS Academy Learner Lab
 - `kubectl` configurado:
@@ -463,10 +492,17 @@ Si se aplican los manifiestos antes de crear el Secret, los pods quedan en
 `CreateContainerConfigError` hasta que exista; al crearlo, el kubelet reintenta
 y arrancan solos.
 
+En el despliegue automatizado este paso no es manual: `deploy-eks.yml` crea o
+actualiza el Secret desde el secreto de repositorio `DB_PASSWORD` y se detiene
+antes de aplicar nada si ese valor viene vacío. El motivo de las dos cosas —la
+validación previa y la anotación con el hash de la contraseña que acompaña al
+`apply`— está en
+[🧭 Decisiones técnicas sustentadas en los datos](#-decisiones-técnicas-sustentadas-en-los-datos).
+
 ### Desplegar
 
 ```bash
-# Base de datos: Namespace innovatech + PVC + Deployment + Service "postgres"
+# Base de datos: Namespace innovatech + StorageClass gp3 + PVC + Deployment + Service
 kubectl apply -f k8s/postgres.yaml
 kubectl rollout status deployment/postgres -n innovatech
 
@@ -476,14 +512,49 @@ kubectl rollout status deployment/despacho -n innovatech
 ```
 
 `k8s/postgres.yaml` contiene, en un solo archivo, el `Namespace` `innovatech`,
-el `PersistentVolumeClaim` de 5 Gi que conserva los datos entre reinicios del
-pod, el `Deployment` de `postgres:16` con su `readinessProbe` (`pg_isready`) y
-el `Service` ClusterIP. El Service se llama exactamente **`postgres`** porque es
-el valor que los Deployment de `venta` y `despacho` ya traen en su variable
+la `StorageClass` `gp3` (provisionador `ebs.csi.aws.com`,
+`volumeBindingMode: WaitForFirstConsumer`), el `PersistentVolumeClaim` de 5 Gi,
+el `Deployment` de `postgres:16` con su `readinessProbe` (`pg_isready`) y el
+`Service` ClusterIP. El Service se llama exactamente **`postgres`** porque es el
+valor que los Deployment de `venta` y `despacho` ya traen en su variable
 `DB_ENDPOINT`: la resolución es por DNS interno del clúster (CoreDNS).
+
+El volumen montado en el pod de la base es, en este entorno, un `emptyDir`: el
+`PersistentVolumeClaim` queda declarado pero no se aprovisiona, porque el
+controlador EBS CSI no tiene permisos en el laboratorio. La base funciona y
+responde, pero **pierde los datos cuando el pod se recrea**. En un entorno sin
+esa restricción corresponde volver al `PersistentVolumeClaim`; el detalle del
+diagnóstico está en
+[🧭 Decisiones técnicas sustentadas en los datos](#-decisiones-técnicas-sustentadas-en-los-datos).
 
 El microservicio queda como `despacho-service:8081` (ClusterIP), consumido por
 el frontend vía DNS interno del clúster (CoreDNS).
+
+### Estado verificado del despliegue
+
+Último despliegue ejecutado por el pipeline sobre `main`. El namespace
+`innovatech` quedó con **cinco pods en ejecución**:
+
+| Pod | Réplicas en ejecución |
+|-----|-----------------------|
+| `venta` | 2 |
+| `despacho` | 2 |
+| `postgres` | 1 |
+
+La verificación del rollout cerró en verde para los dos microservicios:
+
+```
+deployment "venta" successfully rolled out
+deployment "despacho" successfully rolled out
+```
+
+El job `build-push-deploy` de este repositorio es el que espera y verifica el
+rollout de `despacho`; `venta` se despliega desde su propio repositorio sobre el
+mismo namespace.
+
+La evidencia del lado de CloudWatch (flujos de registro del plano de control y
+pods de los agentes) está en
+[🔭 Observabilidad en la nube](#-observabilidad-en-la-nube-eks--cloudwatch).
 
 ---
 
@@ -494,11 +565,14 @@ EKS separa el clúster en dos planos (equivalente a manager/worker):
 | Rol | En EKS | Función |
 |-----|--------|---------|
 | **Manager** | Plano de control (gestionado por AWS) | API server, scheduler, etcd |
-| **Worker** | Node group (2× EC2 `t3.medium`) | Ejecutan los pods |
+| **Worker** | Node group `innovatech-nodes` (3× EC2 `t3.medium`) | Ejecutan los pods |
 
-- **Alta disponibilidad:** 2 nodos en 2 zonas de disponibilidad distintas; si un
-  nodo/pod cae, Kubernetes lo reprograma automáticamente (self-healing).
-- **Escalar nodos (workers):**
+- **Alta disponibilidad:** 3 nodos en 3 zonas de disponibilidad distintas; si un
+  nodo/pod cae, Kubernetes lo reprograma automáticamente (self-healing). El
+  grupo partió con 2 nodos y se escaló a 3 por el límite de pods por nodo que
+  mostró el planificador: ver
+  [🧭 Decisiones técnicas sustentadas en los datos](#-decisiones-técnicas-sustentadas-en-los-datos).
+- **Escalar nodos (workers):** es el comando con el que se pasó de 2 a 3 nodos.
   ```bash
   aws eks update-nodegroup-config --cluster-name innovatech-eks \
     --nodegroup-name innovatech-nodes \
@@ -515,8 +589,9 @@ EKS separa el clúster en dos planos (equivalente a manager/worker):
 ## 📈 Autoscaling (HPA)
 
 El `HorizontalPodAutoscaler` escala el microservicio entre 2 y 3 réplicas cuando
-el CPU promedio supera el **50%** (`minReplicas: 2` para mantener una réplica
-viva por zona de disponibilidad):
+el CPU promedio supera el **50%** (`minReplicas: 2` para que el
+`topologySpreadConstraints` mantenga réplicas vivas en zonas de disponibilidad
+distintas):
 
 ```bash
 kubectl get hpa -n innovatech          # ver estado del autoscaling
@@ -527,22 +602,40 @@ kubectl top pods -n innovatech         # ver consumo de CPU/memoria
 
 ## 🔭 Observabilidad en la nube (EKS + CloudWatch)
 
-El clúster **`innovatech-eks`**, en la región **`us-east-1`**, envía su
-telemetría a Amazon CloudWatch.
+El clúster **`innovatech-eks`**, en la región **`us-east-1`**, envía los
+registros de su plano de control a Amazon CloudWatch y tiene instalado el
+complemento de observabilidad de Container Insights.
 
 ### Container Insights en modo OTel
 
 El complemento de observabilidad de CloudWatch despliega en el clúster un
 *collector* de **OpenTelemetry** que recolecta métricas de nodos, pods y
-contenedores y las envía a CloudWatch. La aplicación no cambia: es la misma
-clase de información que cAdvisor entrega en el stack local (CPU, memoria,
-reinicios de contenedor), pero tomada del clúster real y correlacionada con los
-objetos de Kubernetes.
+contenedores. La aplicación no cambia: es la misma clase de información que
+cAdvisor entrega en el stack local (CPU, memoria, reinicios de contenedor), pero
+tomada del clúster real y correlacionada con los objetos de Kubernetes.
+
+El complemento quedó instalado y sus pods corren. El namespace
+`amazon-cloudwatch` tiene **12 pods en ejecución**: el controlador de
+observabilidad, tres `cloudwatch-agent` (uno por nodo), el `cluster-scraper` y
+tres `fluent-bit`, entre otros.
+
+**Lo que no entrega en este entorno.** Los agentes se ejecutan pero **no pueden
+escribir en CloudWatch**: el rol de los nodos no tiene
+`CloudWatchAgentServerPolicy` y el laboratorio no permite adjuntarla. En
+consecuencia **Container Insights no recibe métricas** y no existen grupos de
+registro `/aws/containerinsights/`. Los registros del plano de control sí
+llegan, porque los escribe EKS con el rol del clúster y no el agente. El
+mensaje de error y el detalle están en
+[🚧 Limitaciones del entorno del laboratorio](#-limitaciones-del-entorno-del-laboratorio).
+Mientras eso no cambie, las métricas de CPU, memoria y latencia se observan en
+el stack local de Prometheus y Grafana y con `kubectl top`.
 
 ### Registros del plano de control
 
 Los **cinco tipos de registro** que EKS puede emitir están habilitados y llegan
-al grupo de CloudWatch Logs `/aws/eks/innovatech-eks/cluster`:
+al grupo de CloudWatch Logs `/aws/eks/innovatech-eks/cluster`, que tiene **12
+flujos activos** (`kube-apiserver`, `kube-apiserver-audit`, `authenticator`,
+`cloud-controller-manager`, entre otros):
 
 | Registro | Qué queda registrado |
 |----------|----------------------|
@@ -572,15 +665,80 @@ entre al Service: Tomcat acepta conexiones antes de que el contexto de Spring
 termine de inicializarse, y con `tcpSocket` el tráfico llegaba a un pod que
 todavía no podía atenderlo.
 
-### Limitación encontrada
+### Qué quedó fuera
 
-El **mapa de servicios** de Container Insights no se pudo habilitar. Depende de
-**Network Flow Monitor**, y el entorno **AWS Academy Learner Lab** no autoriza
-ese servicio: la operación falla por permisos sobre
-`networkflowmonitor:ListMonitors`, que la política del laboratorio no concede y
-que la cuenta del alumno no puede ampliar. Las métricas de nodos, pods y
-contenedores y los registros del plano de control sí quedan disponibles; lo que
-falta es el grafo de dependencias entre servicios.
+Tres operaciones del diseño original no se pudieron ejecutar por la política de
+permisos del laboratorio: la supervisión de red de contenedores, EKS Pod
+Identity y la escritura de los agentes en CloudWatch. Cada una queda registrada
+con su mensaje de error en la sección siguiente.
+
+---
+
+## 🚧 Limitaciones del entorno del laboratorio
+
+El despliegue corre sobre **AWS Academy Learner Lab**, donde la identidad es un
+rol temporal (`voclabs`) con una política fija: la cuenta del alumno no puede
+crear ni modificar políticas de IAM. Tres operaciones del diseño original
+quedaron fuera de alcance. Se registran con el mensaje de error textual porque
+son la causa directa de varias de las decisiones de
+[🧭 Decisiones técnicas sustentadas en los datos](#-decisiones-técnicas-sustentadas-en-los-datos).
+
+### 1. Supervisión de red de contenedores
+
+Al crear el clúster con la observabilidad de red activada:
+
+```
+User: arn:aws:sts::159719490741:assumed-role/voclabs/user4931015=max.hernandezg@duocuc.cl is not authorized
+to perform: networkflowmonitor:ListMonitors on resource: arn:aws:networkflowmonitor:us-east-1:159719490741:monitor/*
+because no identity-based policy allows the networkflowmonitor:ListMonitors action
+```
+
+El **mapa de servicios** de Container Insights depende de **Network Flow
+Monitor**, servicio que el laboratorio no autoriza. Consecuencia: no hay mapa de
+servicios ni tabla de flujo. Las dependencias entre `venta`, `despacho` y la
+base quedan descritas en [🏗️ Arquitectura](#-arquitectura) en vez de observadas.
+
+### 2. EKS Pod Identity
+
+Al asociar el rol `LabRole` a las cuentas de servicio `ebs-csi-controller-sa` y
+`cloudwatch-agent`, la consola respondió:
+
+```
+Trust policy of the role provided is invalid.
+```
+
+Pod Identity exige que el rol confíe en `pods.eks.amazonaws.com`, y el
+laboratorio no permite editar políticas de confianza de IAM. Resultado: los
+complementos no reciben credenciales propias y quedan dependiendo del rol de
+instancia de los nodos, que es la limitación siguiente.
+
+### 3. Permisos del rol de los nodos
+
+`LabEksNodeRole` tiene exactamente tres políticas adjuntas:
+
+| Política adjunta | Qué habilita |
+|------------------|--------------|
+| `AmazonEC2ContainerRegistryReadOnly` | Descargar las imágenes desde ECR |
+| `AmazonEKS_CNI_Policy` | Asignar direcciones IP a los pods (CNI de VPC) |
+| `AmazonEKSWorkerNodePolicy` | Registrar el nodo en el clúster |
+
+No incluye `CloudWatchAgentServerPolicy`. Al intentar adjuntarla:
+
+```
+User: ... is not authorized to perform: iam:AttachRolePolicy on resource: role ...LabEksNodeRole...
+because no identity-based policy allows the iam:AttachRolePolicy action
+```
+
+Esto afecta a los dos complementos que dependen de ese rol:
+
+- **Agente de CloudWatch y `fluent-bit`:** se ejecutan pero no pueden escribir.
+  Container Insights no recibe métricas y no existen grupos de registro
+  `/aws/containerinsights/`. Los registros del plano de control sí llegan,
+  porque los escribe EKS con el rol del clúster y no el agente.
+- **Controlador EBS CSI:** no puede crear volúmenes, por lo que el
+  `PersistentVolumeClaim` de la base nunca se aprovisiona. La decisión tomada a
+  partir de ese dato está en
+  [🧭 Decisiones técnicas sustentadas en los datos](#-decisiones-técnicas-sustentadas-en-los-datos).
 
 ---
 
@@ -615,18 +773,95 @@ en verde en lugar de llegar roto por un cambio incompatible.
 
 ## 🧭 Decisiones técnicas sustentadas en los datos
 
-Las métricas y las compuertas no son solo evidencia: son los datos con los que
-se ajusta la configuración del sistema. Cada decisión de abajo se toma
-comparando una métrica concreta con un valor que está escrito en este
-repositorio.
+Las métricas, los eventos del clúster y las compuertas del pipeline no son solo
+evidencia: son los datos con los que se ajusta la configuración del sistema.
+
+### Decisiones tomadas durante el despliegue
+
+Las seis salieron de un mensaje concreto —un evento del planificador, un error
+de la API de AWS, el estado de un pod— y cada una dejó un cambio verificable en
+este repositorio.
+
+- **Sin `StorageClass` por defecto.** El pod de la base no se programaba y el
+  evento del planificador decía:
+
+  ```
+  0/2 nodes are available: pod has unbound immediate PersistentVolumeClaims
+  ```
+
+  EKS ya no crea una `StorageClass` por defecto, así que el
+  `PersistentVolumeClaim` no tenía con qué resolverse. Se agregó a
+  `k8s/postgres.yaml` una clase `gp3` con el provisionador `ebs.csi.aws.com` y
+  `volumeBindingMode: WaitForFirstConsumer`, para que el volumen se cree en la
+  misma zona de disponibilidad en la que el planificador deja el pod.
+
+- **El volumen nunca se aprovisionó.** Con la clase ya definida, el evento
+  cambió a:
+
+  ```
+  running PreBind plugin "VolumeBinding": binding volumes: context deadline exceeded
+  ```
+
+  El síntoma ya no era la falta de `StorageClass`, sino el controlador EBS CSI
+  sin permisos ([limitación 3](#3-permisos-del-rol-de-los-nodos)). Se optó por
+  almacenamiento efímero (`emptyDir`) para la base, dejando constancia de que
+  pierde persistencia entre reinicios del pod: esperar un volumen que no iba a
+  llegar bloqueaba el resto del despliegue. En un entorno sin esa restricción
+  corresponde volver al `PersistentVolumeClaim`, que queda declarado en el
+  manifiesto.
+
+- **Límite de pods por nodo.** La segunda réplica de cada microservicio no se
+  programaba:
+
+  ```
+  0/2 nodes are available: 1 Too many pods, 1 node(s) didn't match pod topology spread constraints
+  ```
+
+  No era CPU ni memoria: un `t3.medium` admite 17 pods con el CNI de VPC y los
+  DaemonSets de observabilidad consumieron ese presupuesto. Las salidas eran
+  bajar las réplicas o agregar un nodo. Se escaló `innovatech-nodes` de 2 a 3
+  nodos para conservar el reparto entre zonas y la alta disponibilidad que el
+  diseño ya expresa en `topologySpreadConstraints` y en `minReplicas: 2` del
+  HPA.
+
+- **Tiempo de espera del rollout.** El complemento de observabilidad inyecta en
+  cada pod cuatro contenedores init de instrumentación de OpenTelemetry (java,
+  nodejs, python y dotnet). En un clúster frío el arranque supera los 180
+  segundos que esperaba el pipeline, de modo que el `rollout status` fallaba
+  sobre un despliegue que sí terminaba bien. Se subió el tiempo de espera a
+  **600 segundos** en `deploy-eks.yml`, en lugar de quitar la verificación.
+
+- **Secreto vacío.** El secreto `DB_PASSWORD` existía en el repositorio pero con
+  valor vacío, y la imagen de PostgreSQL se niega a inicializarse sin contraseña
+  de superusuario: los cinco pods terminaban en `CrashLoopBackOff` sin una causa
+  visible en el pipeline. Se agregó al job de despliegue una validación que lo
+  detiene con un mensaje explícito antes de aplicar nada:
+
+  ```
+  El secreto DB_PASSWORD esta vacio: PostgreSQL no puede inicializarse
+  ```
+
+- **Propagación del secreto.** Actualizar el Secret no bastaba: las variables
+  tomadas de un Secret se resuelven al crear el pod, no al reiniciar el
+  contenedor, de modo que el pod de la base seguía con el valor anterior. Se
+  agregó al Deployment de la base una anotación con el hash de la contraseña
+  (`checksum/db-credentials`), que provoca un rollout únicamente cuando la clave
+  cambia, sin recrear la base en cada despliegue.
+
+### Ajustes a partir de las métricas
+
+Cada decisión de abajo se toma comparando una métrica concreta con un valor que
+está escrito en este repositorio.
 
 - **Dimensionar `requests` y `limits` del Deployment.**
   `container_memory_usage_bytes{name="despacho"}` se compara con los valores de
   `k8s/despacho.yaml`: `requests.memory: 512Mi` y `limits.memory: 1Gi`. Si el
   consumo en régimen estable se mantiene muy por debajo del *request*, bajarlo
-  permite que el *scheduler* acomode más pods en los dos nodos `t3.medium`; si
+  permite que el *scheduler* acomode más pods en los tres nodos `t3.medium`; si
   se acerca al límite de 1 Gi, hay que subirlo antes de que el kubelet mate el
-  contenedor por OOM. El mismo razonamiento aplica a
+  contenedor por OOM. En este clúster el techo que apareció primero no fue la
+  memoria sino el número de pods por nodo, como muestra la decisión sobre el
+  grupo de nodos. El mismo razonamiento aplica a
   `container_cpu_usage_seconds_total` frente a `requests.cpu: 250m` y
   `limits.cpu: 1000m`.
 - **Decidir si subir réplicas en el HPA.** El `HorizontalPodAutoscaler` escala
@@ -636,7 +871,8 @@ repositorio.
   p95 sube junto con la CPU y el HPA ya está en `maxReplicas: 3`, el límite es
   el techo del propio HPA y corresponde subirlo, teniendo en cuenta que
   `topologySpreadConstraints` con `maxSkew: 1` y `whenUnsatisfiable:
-  DoNotSchedule` exige capacidad en las dos zonas de disponibilidad.
+  DoNotSchedule` exige capacidad libre en las tres zonas de disponibilidad: es
+  exactamente lo que faltaba cuando el grupo de nodos tenía dos nodos.
 - **Decidir un rollback.** Un salto sostenido en la **tasa de 5xx** justo
   después de un rollout es la señal para volver atrás. La imagen se publica
   etiquetada con el SHA del commit (`deploy-eks.yml`), así que el rollback es
@@ -648,8 +884,9 @@ repositorio.
 - **Decidir sobre el propio pipeline.** El **tiempo de despliegue** que el job
   `despliegue-simulado` publica en el resumen muestra cuánto tarda el stack en
   quedar operativo; es la cifra contra la que se evalúa si vale la pena ajustar
-  los `initialDelaySeconds` de las sondas (40 s y 90 s), que hoy son la mayor
-  espera del arranque. La **cobertura de JaCoCo** que SonarCloud evalúa indica
+  los `initialDelaySeconds` de las sondas (40 s y 90 s), que junto con los
+  contenedores init de instrumentación son hoy la mayor espera del arranque en
+  el clúster. La **cobertura de JaCoCo** que SonarCloud evalúa indica
   dónde escribir las próximas pruebas: las clases con cobertura baja son las que
   harán fallar el quality gate en el siguiente cambio que las toque.
 
