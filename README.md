@@ -448,6 +448,38 @@ Las credenciales de Grafana salen de `GRAFANA_USER` y `GRAFANA_PASSWORD` del
 
 ### Métricas clave
 
+Las métricas **no se eligieron por venir habilitadas por defecto**, sino
+aplicando dos métodos complementarios que cubren las dos caras del sistema:
+
+- **RED** — para los *servicios*, mira el trabajo desde fuera: **R**ate
+  (peticiones por segundo), **E**rrors (5xx por segundo) y **D**uration
+  (latencia p95). Son las tres primeras filas de la tabla y responden a *¿se
+  está atendiendo bien al usuario?*
+- **USE** — para los *recursos*, mira el agotamiento desde dentro:
+  **U**tilization (CPU por contenedor), **S**aturation (memoria del contenedor y
+  heap de la JVM) y **E**rrors. Responden a *¿por qué se degrada antes de
+  caerse?*
+
+La disponibilidad (`up`) actúa como señal de corte: si vale 0, el resto de las
+métricas no significa nada porque no hay nadie respondiendo. Entre ambos métodos
+quedan cubiertas las **cuatro señales doradas** de Google SRE —latencia,
+tráfico, errores y saturación— y el pilar de **logs** lo cubre la sección
+anterior.
+
+**Objetivos de servicio.** Sobre esas métricas se fijan los **SLI** y el **SLO**
+asociado, que es lo que convierte un gráfico en una decisión:
+
+| SLI | SLO propuesto | Consecuencia si se incumple |
+|-----|---------------|------------------------------|
+| Disponibilidad (`up`) | 99% mensual | Revisar sondas y recursos del Deployment |
+| Peticiones sin error 5xx | 99,5% semanal | Revertir el último despliegue |
+| Latencia p95 | < 500 ms | Revisar consultas y tamaño del pool de conexiones |
+
+El **MTTR** —tiempo medio hasta restablecer el servicio— es lo que justifica el
+gasto en observabilidad: el tablero y los logs centralizados existen para
+acortar la parte del incidente que se va en *entender qué pasa*, que suele ser
+la más larga.
+
 | Métrica | Consulta o fuente | Para qué sirve |
 |---------|-------------------|----------------|
 | **Disponibilidad** | `up{job=~"venta\|despacho"}` | Vale 1 si Prometheus alcanzó el endpoint en el último *scrape* y 0 si no. Es la señal de caída del servicio, independiente de lo que la propia aplicación informe |
