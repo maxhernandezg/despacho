@@ -84,6 +84,12 @@ reportar $? "Dependabot configurado"
 grep -q 'jacoco-maven-plugin' pom.xml
 reportar $? "JaCoCo declarado en pom.xml"
 
+grep -q '<minimum>' pom.xml
+reportar $? "Umbral minimo de cobertura fijado en pom.xml"
+
+grep -q 'logging.structured.format' src/main/resources/application.properties
+reportar $? "La aplicacion emite logs estructurados"
+
 echo
 echo "Verificaciones: $total   Fallas: $fallas"
 

@@ -345,6 +345,73 @@
           "expr": "container_memory_usage_bytes{name=~\"venta|despacho|postgres\"}"
         }
       ]
+    },
+    {
+      "id": 8,
+      "type": "logs",
+      "title": "Logs de la aplicacion",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 28
+      },
+      "options": {
+        "showTime": true,
+        "showLabels": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{job=\"microservicios\"}",
+          "queryType": "range"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Errores y advertencias por minuto",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 38
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (servicio, nivel) (count_over_time({job=\"microservicios\", nivel=~\"WARN|ERROR\"}[1m]))",
+          "queryType": "range",
+          "legendFormat": "{{servicio}} {{nivel}}"
+        }
+      ]
     }
   ]
 }

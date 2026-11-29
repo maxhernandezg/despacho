@@ -24,6 +24,8 @@ services:
     env_file: .env
     ports:
       - "8080:8080"
+    volumes:
+      - logs_app:/var/log/app
     depends_on:
       postgres:
         condition: service_healthy
@@ -37,9 +39,37 @@ services:
     env_file: .env
     ports:
       - "8081:8081"
+    volumes:
+      - logs_app:/var/log/app
     depends_on:
       postgres:
         condition: service_healthy
+    networks:
+      - interna
+
+  loki:
+    image: grafana/loki:3.3.2
+    container_name: loki
+    restart: unless-stopped
+    command: -config.file=/etc/loki/loki.yml
+    volumes:
+      - ./observabilidad/loki/loki.yml:/etc/loki/loki.yml:ro
+      - loki_data:/loki
+    ports:
+      - "3100:3100"
+    networks:
+      - interna
+
+  promtail:
+    image: grafana/promtail:3.3.2
+    container_name: promtail
+    restart: unless-stopped
+    command: -config.file=/etc/promtail/promtail.yml
+    volumes:
+      - ./observabilidad/promtail/promtail.yml:/etc/promtail/promtail.yml:ro
+      - logs_app:/var/log/app:ro
+    depends_on:
+      - loki
     networks:
       - interna
 
@@ -97,3 +127,5 @@ networks:
 volumes:
   postgres_data:
   grafana_data:
+  loki_data:
+  logs_app:
