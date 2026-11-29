@@ -1089,6 +1089,13 @@ estado observado del sistema corriendo.**
 
 ![Pods en ejecución en EKS](docs/evidencia/01-pods-ejecutando-eks.jpg)
 
+![Pods tras el despliegue automatizado](docs/evidencia/07-pods-tras-despliegue-automatizado.jpg)
+
+El mismo namespace tras una ejecución posterior del workflow. Las cuatro
+réplicas de venta y despacho aparecen creadas **hace tres y cuatro minutos**,
+mientras `postgres` sigue con cinco horas de vida: el despliegue sustituyó solo
+las aplicaciones y **no tocó la base de datos**, que es justo lo que se busca.
+
 Los cinco pods del namespace `innovatech` en `Running`: las réplicas de venta y
 despacho más la base de datos. Es el resultado del workflow `deploy-eks.yml`,
 no de un `kubectl apply` a mano.
