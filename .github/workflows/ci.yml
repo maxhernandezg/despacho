@@ -64,6 +64,18 @@ jobs:
           distribution: temurin
           cache: maven
 
+      - name: Auditoria de cumplimiento
+        run: bash scripts/auditoria.sh
+
+      # Tag de release fijo en vez de @master: una referencia mutable cambia el
+      # codigo que corre en el pipeline sin que el repositorio registre nada.
+      - name: Escaneo de vulnerabilidades con Snyk
+        uses: snyk/actions/maven@v1.0.0
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        with:
+          args: --severity-threshold=high
+
       - name: Analisis SonarCloud y quality gate
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -97,13 +109,29 @@ jobs:
         run: cp .env.example .env
 
       - name: Levantar el stack
-        run: docker compose up -d --build
+        run: |
+          echo "INICIO_DESPLIEGUE=$(date +%s)" >> $GITHUB_ENV
+          docker compose up -d --build
 
       - name: Verificar que ambos servicios responden
         run: |
+          # La marca de inicio la publica el paso anterior en GITHUB_ENV. Si no
+          # llego, se informa en el resumen en vez de restar sobre una variable
+          # vacia, que en aritmetica de bash vale 0 y daria el epoch completo
+          # como "tiempo de despliegue".
+          inicio="${INICIO_DESPLIEGUE:-}"
+          case "$inicio" in
+            '' | *[!0-9]*) inicio='' ;;
+          esac
+
           for i in $(seq 1 30); do
             if curl -fs http://localhost:8080/api/v1/ventas > /dev/null && curl -fs http://localhost:8081/api/v1/despachos > /dev/null; then
               echo "Stack arriba"
+              if [ -n "$inicio" ]; then
+                echo "Tiempo de despliegue: $(( $(date +%s) - inicio )) segundos" >> $GITHUB_STEP_SUMMARY
+              else
+                echo "Tiempo de despliegue: no medido (falta la marca INICIO_DESPLIEGUE del paso anterior)" >> $GITHUB_STEP_SUMMARY
+              fi
               exit 0
             fi
             sleep 10

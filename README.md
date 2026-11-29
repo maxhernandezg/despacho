@@ -2,7 +2,9 @@
 
 Microservicio **despacho** (Spring Boot) del sistema de gestión de despachos de
 **Innovatech**, desplegado en un clúster **Kubernetes (AWS EKS)** con pipeline
-**CI/CD** automatizado y una capa **serverless** (Lambda + SQS + API Gateway).
+**CI/CD** automatizado, una capa **serverless** (Lambda + SQS + API Gateway) y
+una capa de **observabilidad** (Micrometer + Prometheus + Grafana en local,
+CloudWatch Container Insights en el clúster).
 
 ---
 
@@ -17,8 +19,15 @@ Ambos integrantes figuran como *code owners* del repositorio
 (`.github/CODEOWNERS`), por lo que GitHub solicita automaticamente su
 revision en cada Pull Request.
 
-Asignatura **DOY0101 — Ingenieria DevOps** · Evaluacion Parcial N°2 ·
-Repositorio: `maxhernandezg/msv-despacho`
+Asignatura **DOY0101 — Ingenieria DevOps** · Evaluacion Parcial N°2 y
+Evaluacion Parcial N°3 · Repositorio: `maxhernandezg/msv-despacho`
+
+La Evaluacion Parcial N°3 agrega sobre el mismo repositorio la capa de
+observabilidad y las compuertas de cumplimiento del pipeline: ver
+[📊 Observabilidad](#-observabilidad),
+[🔭 Observabilidad en la nube](#-observabilidad-en-la-nube-eks--cloudwatch),
+[✅ Cumplimiento y calidad](#-cumplimiento-y-calidad) y
+[🧭 Decisiones técnicas sustentadas en los datos](#-decisiones-técnicas-sustentadas-en-los-datos).
 
 ---
 
@@ -115,9 +124,9 @@ lo lleve al cluster.
 | # | Job | Workflow | Depende de | Que ejecuta |
 |---|-----|----------|------------|-------------|
 | 1 | `build-test` | CI | — | JDK 17 Temurin con cache de Maven y `./mvnw -B verify`: compilacion, pruebas unitarias con **JUnit 5 y Mockito** y reporte de cobertura con **JaCoCo** (`jacoco-maven-plugin`, fase `verify`). Publica `target/surefire-reports/` como artefacto `reporte-pruebas-despacho` |
-| 2 | `analisis-seguridad` | CI | `build-test` | Analisis estatico en **SonarCloud** (`sonar:sonar`) sobre el proyecto `maxhernandezg_msv-despacho`, con `-Dsonar.qualitygate.wait=true`: el job espera el veredicto del **quality gate** y falla si no se cumple |
+| 2 | `analisis-seguridad` | CI | `build-test` | Tres compuertas en orden dentro del mismo job: `bash scripts/auditoria.sh` (cumplimiento del repositorio), **Snyk** (`snyk/actions/maven@v1.0.0` con `--severity-threshold=high`) sobre las dependencias Maven y analisis estatico en **SonarCloud** (`sonar:sonar`) del proyecto `maxhernandezg_msv-despacho` con `-Dsonar.qualitygate.wait=true`, que espera el veredicto del **quality gate** y falla si no se cumple. Detalle en [✅ Cumplimiento y calidad](#-cumplimiento-y-calidad) |
 | 3 | `docker-build` | CI | `build-test` + `analisis-seguridad` | `docker build` de la imagen etiquetada con el SHA del commit. Valida que el `Dockerfile` multi-stage construye; no publica la imagen |
-| 4 | `despliegue-simulado` | CI | `docker-build` | Clona el repositorio hermano `msv_ventas`, genera el `.env` desde `.env.example` y levanta el stack con `docker compose up -d --build`. Verifica con `curl` que `venta` (8080) y `despacho` (8081) responden, muestra `docker compose logs` si falla y apaga el stack con `docker compose down -v` |
+| 4 | `despliegue-simulado` | CI | `docker-build` | Clona el repositorio hermano `msv_ventas`, genera el `.env` desde `.env.example` y levanta el stack con `docker compose up -d --build`. Verifica con `curl` que `venta` (8080) y `despacho` (8081) responden, publica el **tiempo de despliegue** en el resumen de la ejecucion (`$GITHUB_STEP_SUMMARY`), muestra `docker compose logs` si falla y apaga el stack con `docker compose down -v` |
 | 5 | `build-push-deploy` | CD | CI en verde sobre `main` | Publica la imagen en Amazon ECR (`:<sha>` y `:latest`), aplica `k8s/despacho.yaml`, hace `kubectl set image` con el SHA y espera el `rollout status` |
 
 El escaneo de dependencias corre fuera de los workflows: **Dependabot**
@@ -137,9 +146,11 @@ build-test ──► analisis-seguridad ──► docker-build ──► desplie
 ```
 
 La consecuencia practica es que la calidad bloquea la entrega: si las pruebas
-fallan no se ejecuta el analisis; si el **quality gate de SonarCloud falla no se
-construye la imagen**, no se levanta el entorno simulado y no hay nada que el CD
-pueda desplegar. No existe ninguna ruta que llegue a ECR o a EKS sin haber
+fallan no se ejecuta el analisis; si **cualquiera de las tres compuertas de
+`analisis-seguridad` falla — auditoria, Snyk o el quality gate de SonarCloud —
+no se construye la imagen**, no se levanta el entorno simulado y el Pull Request
+queda en rojo, de modo que el cambio no se integra a `main` y el CD no recibe
+nada que desplegar. No existe ninguna ruta que llegue a ECR o a EKS sin haber
 pasado por la compilacion, las pruebas y el analisis de codigo.
 
 **Rol en el proceso CI/CD.** El workflow de CI es la barrera de calidad: se
@@ -255,9 +266,11 @@ _(completar)_
 | Registro de imágenes | Amazon ECR |
 | CI/CD | GitHub Actions |
 | Calidad de código | SonarCloud (quality gate), JaCoCo |
-| Dependencias | Dependabot |
+| Seguridad de dependencias | Snyk (umbral `high`), Dependabot |
 | Serverless | AWS Lambda, SQS, API Gateway |
-| Observabilidad | CloudWatch Container Insights |
+| Métricas de la aplicación | Micrometer + Spring Boot Actuator (`/actuator/prometheus`) |
+| Observabilidad local | Prometheus, Grafana, cAdvisor |
+| Observabilidad en la nube | CloudWatch Container Insights (modo OTel), CloudWatch Logs |
 
 ---
 
@@ -278,6 +291,13 @@ msv-despacho/
 ├── k8s/
 │   ├── despacho.yaml       # Deployment + Service + HPA del microservicio
 │   └── postgres.yaml       # Namespace + PVC + Deployment + Service de la base
+├── observabilidad/         # Configuracion de la capa de metricas
+│   ├── prometheus.yml      # Targets y scrape_interval de 15s
+│   └── grafana/provisioning/
+│       ├── datasources/    # Prometheus como datasource por defecto
+│       └── dashboards/     # Dashboard "Microservicios Innovatech"
+├── scripts/
+│   └── auditoria.sh        # Compuerta de cumplimiento del repositorio (CI)
 ├── serverless/             # Capa serverless (Lambda + SQS + API Gateway)
 │   ├── provision.sh        # IaC: provisiona todo (idempotente)
 │   ├── teardown.sh         # Borra la capa serverless
@@ -291,7 +311,7 @@ msv-despacho/
 ├── .gitignore
 ├── CONTRIBUTING.md         # Guia de buenas practicas del repositorio
 ├── Dockerfile              # Imagen del microservicio (multi-stage, Maven + JRE)
-├── docker-compose.yml      # Stack local: postgres + venta + despacho
+├── docker-compose.yml      # Stack local: postgres + venta + despacho + observabilidad
 ├── mvnw / .mvn/            # Maven Wrapper (misma version de Maven para todos)
 └── pom.xml                 # Dependencias Maven
 ```
@@ -300,10 +320,12 @@ msv-despacho/
 
 ## 🐳 Levantar el stack completo en local
 
-`docker-compose.yml` levanta los tres contenedores del sistema: la base
-**PostgreSQL 16**, el microservicio `venta` (8080) y el microservicio `despacho`
-(8081). Como el stack incluye los dos microservicios, ambos repositorios deben
-estar clonados **como carpetas hermanas**:
+`docker-compose.yml` levanta seis contenedores: la base **PostgreSQL 16**, el
+microservicio `venta` (8080), el microservicio `despacho` (8081) y la capa de
+observabilidad — **Prometheus** (9090), **Grafana** (3000) y **cAdvisor**
+(8082), descrita en [📊 Observabilidad](#-observabilidad). Como el stack incluye
+los dos microservicios, ambos repositorios deben estar clonados **como carpetas
+hermanas**:
 
 ```
 Ingenieria Devops/
@@ -328,7 +350,7 @@ Los microservicios esperan a que el `healthcheck` de la base (`pg_isready`)
 pase antes de arrancar, por lo que el primer `up` tarda algo mas.
 
 ```bash
-docker compose ps        # estado de los tres contenedores
+docker compose ps        # estado de los seis contenedores
 docker compose logs -f   # seguir los logs
 docker compose down      # apagar (agregar -v para borrar tambien los datos)
 ```
@@ -337,9 +359,14 @@ Endpoints: `GET http://localhost:8081/api/v1/despachos` y
 `GET http://localhost:8080/api/v1/ventas`.
 
 > **`.env` no se versiona.** Esta en `.gitignore` y contiene las credenciales de
-> la base. Lo que se versiona es `.env.example`, con los valores de ejemplo para
-> desarrollo local. Es el mismo archivo que el job `despliegue-simulado` del CI
-> genera con `cp .env.example .env` antes de levantar el stack.
+> la base y del Grafana local. Lo que se versiona es `.env.example`, con los
+> valores de ejemplo para desarrollo local. Es el mismo archivo que el job
+> `despliegue-simulado` del CI genera con `cp .env.example .env` antes de
+> levantar el stack. `scripts/auditoria.sh` escanea tambien `.env.example` y
+> solo tolera las dos contraseñas de ejemplo que el propio script declara en su
+> lista de permitidos (la de PostgreSQL y la de Grafana, con los valores de la
+> plantilla): cualquier otra credencial literal que se agregue ahi hace fallar
+> el CI.
 
 ### Solo el microservicio despacho
 
@@ -354,6 +381,58 @@ docker run -p 8081:8081 \
 
 La imagen corre como el usuario sin privilegios `spring` (UID 1001), no como
 `root`.
+
+---
+
+## 📊 Observabilidad
+
+La aplicación publica sus propias métricas, Prometheus las recolecta, Grafana
+las grafica y cAdvisor agrega el consumo de CPU y memoria que la JVM no ve. Los
+cuatro componentes forman parte del mismo `docker-compose.yml`, por lo que la
+capa de observabilidad se levanta con el stack:
+
+| Componente | Rol | Puerto | Donde se configura |
+|------------|-----|--------|--------------------|
+| **Micrometer + Spring Boot Actuator** | Instrumentan la aplicación y exponen las métricas en formato Prometheus en **`/actuator/prometheus`** | 8081 (`despacho`), 8080 (`venta`) | `micrometer-registry-prometheus` en `pom.xml` y las claves `management.*` de `src/main/resources/application.properties` |
+| **Prometheus** | Hace *scrape* de los dos microservicios y de cAdvisor **cada 15 s** y guarda las series temporales | 9090 | `observabilidad/prometheus.yml` (`scrape_interval: 15s`) |
+| **Grafana** | Muestra el dashboard **Microservicios Innovatech**, aprovisionado automáticamente al arrancar: ni el *datasource* ni el dashboard se importan a mano | 3000 | `observabilidad/grafana/provisioning/` |
+| **cAdvisor** | Expone CPU y memoria **por contenedor**, que la JVM no reporta porque mide solo su propio proceso | 8082 | servicio `cadvisor` de `docker-compose.yml` |
+
+El *datasource* y el dashboard se montan como volumen de solo lectura desde
+`observabilidad/grafana/provisioning/`, de modo que un Grafana recién creado ya
+trae el dashboard cargado.
+
+### Cómo se levanta
+
+```bash
+cp .env.example .env
+docker compose up -d --build
+```
+
+| URL | Qué entrega |
+|-----|-------------|
+| <http://localhost:8081/actuator/prometheus> | Métricas crudas de `despacho` en formato Prometheus |
+| <http://localhost:8081/actuator/health> | Estado de la aplicación y de sus grupos `readiness` y `liveness` |
+| <http://localhost:9090/targets> | Estado de cada *target*: confirma que Prometheus alcanza los tres endpoints |
+| <http://localhost:3000> | Grafana; el dashboard está en *Dashboards → Microservicios Innovatech* |
+| <http://localhost:8082> | Interfaz de cAdvisor |
+
+Las credenciales de Grafana salen de `GRAFANA_USER` y `GRAFANA_PASSWORD` del
+`.env` (`admin` / `admin` en la plantilla, para uso local únicamente).
+
+### Métricas clave
+
+| Métrica | Consulta o fuente | Para qué sirve |
+|---------|-------------------|----------------|
+| **Disponibilidad** | `up{job=~"venta\|despacho"}` | Vale 1 si Prometheus alcanzó el endpoint en el último *scrape* y 0 si no. Es la señal de caída del servicio, independiente de lo que la propia aplicación informe |
+| **Peticiones por segundo** | `sum by (application) (rate(http_server_requests_seconds_count[1m]))` | Carga real que recibe cada microservicio. Es la base para dimensionar réplicas y para saber si una caída de errores viene de una corrección o de que dejó de llegar tráfico |
+| **Errores 5xx por segundo** | `sum by (application) (rate(http_server_requests_seconds_count{status=~"5.."}[1m]))` | Fallos atribuibles al servidor. Separa "la aplicación responde" de "la aplicación responde bien": el proceso puede estar vivo y devolver 500 en todas las peticiones |
+| **Latencia p95** | `histogram_quantile(0.95, sum by (le, application) (rate(http_server_requests_seconds_bucket[5m])))` | Tiempo que no supera el 95% de las peticiones. Requiere el histograma habilitado con `management.metrics.distribution.percentiles-histogram.http.server.requests=true`; el promedio esconde justamente la cola lenta que afecta al usuario |
+| **CPU por contenedor** | `sum by (name) (rate(container_cpu_usage_seconds_total{name=~"venta\|despacho\|postgres"}[1m]))` | Núcleos consumidos por contenedor, comparables con los `requests` y `limits` de CPU del Deployment |
+| **Memoria por contenedor** | `container_memory_usage_bytes{name=~"venta\|despacho\|postgres"}` | Bytes que el contenedor tiene ocupados. Es la cifra que el kubelet compara con `limits.memory` antes de un OOM kill |
+| **Memoria JVM usada** | `sum by (application) (jvm_memory_used_bytes{area="heap"})` | *Heap* ocupado por la aplicación. Junto a la memoria del contenedor distingue una fuga en el código de la presión del contenedor por otras causas (metaspace, buffers nativos) |
+| **Tiempo de despliegue** | Job `despliegue-simulado` del CI: se publica en el resumen de la ejecución (`$GITHUB_STEP_SUMMARY`) | Segundos entre el `docker compose up -d --build` y el primer `200` simultáneo de `venta` y `despacho`. Mide cuánto tarda el sistema en quedar operativo tras un cambio. Si la marca de inicio no llega al paso de verificación, el resumen lo declara en vez de publicar un número inventado |
+| **Cobertura de pruebas** | JaCoCo (`jacoco-maven-plugin`, fase `verify`), reportada a SonarCloud | Proporción del código ejercitada por las pruebas. Entra en el veredicto del quality gate, por lo que un cambio sin pruebas puede cortar el pipeline |
 
 ---
 
@@ -435,13 +514,144 @@ EKS separa el clúster en dos planos (equivalente a manager/worker):
 
 ## 📈 Autoscaling (HPA)
 
-El `HorizontalPodAutoscaler` escala el microservicio entre 1 y 3 réplicas cuando
-el CPU promedio supera el **50%**:
+El `HorizontalPodAutoscaler` escala el microservicio entre 2 y 3 réplicas cuando
+el CPU promedio supera el **50%** (`minReplicas: 2` para mantener una réplica
+viva por zona de disponibilidad):
 
 ```bash
 kubectl get hpa -n innovatech          # ver estado del autoscaling
 kubectl top pods -n innovatech         # ver consumo de CPU/memoria
 ```
+
+---
+
+## 🔭 Observabilidad en la nube (EKS + CloudWatch)
+
+El clúster **`innovatech-eks`**, en la región **`us-east-1`**, envía su
+telemetría a Amazon CloudWatch.
+
+### Container Insights en modo OTel
+
+El complemento de observabilidad de CloudWatch despliega en el clúster un
+*collector* de **OpenTelemetry** que recolecta métricas de nodos, pods y
+contenedores y las envía a CloudWatch. La aplicación no cambia: es la misma
+clase de información que cAdvisor entrega en el stack local (CPU, memoria,
+reinicios de contenedor), pero tomada del clúster real y correlacionada con los
+objetos de Kubernetes.
+
+### Registros del plano de control
+
+Los **cinco tipos de registro** que EKS puede emitir están habilitados y llegan
+al grupo de CloudWatch Logs `/aws/eks/innovatech-eks/cluster`:
+
+| Registro | Qué queda registrado |
+|----------|----------------------|
+| `api` | Peticiones recibidas por el API server del clúster |
+| `audit` | Qué identidad ejecutó qué acción sobre qué recurso |
+| `authenticator` | Autenticación de IAM contra el clúster |
+| `controllerManager` | Decisiones de los controladores: réplicas, endpoints, reconciliación |
+| `scheduler` | Asignación de pods a nodos, y el motivo cuando un pod queda `Pending` |
+
+El plano de control es gestionado por AWS y no admite `kubectl logs`, por lo que
+estos registros son la única vía para reconstruir, por ejemplo, por qué el
+`topologySpreadConstraints` del Deployment dejó un pod sin programar.
+
+### Sondas de salud del Deployment
+
+Las sondas de `k8s/despacho.yaml` consultan los grupos de salud de Actuator en
+lugar de abrir un socket TCP, habilitados con
+`management.endpoint.health.probes.enabled=true`:
+
+| Sonda | Ruta | `initialDelaySeconds` | `periodSeconds` |
+|-------|------|----------------------|-----------------|
+| `readinessProbe` | `/actuator/health/readiness` | 40 | 10 |
+| `livenessProbe` | `/actuator/health/liveness` | 90 | 20 |
+
+La diferencia práctica es que un puerto abierto ya no basta para que el pod
+entre al Service: Tomcat acepta conexiones antes de que el contexto de Spring
+termine de inicializarse, y con `tcpSocket` el tráfico llegaba a un pod que
+todavía no podía atenderlo.
+
+### Limitación encontrada
+
+El **mapa de servicios** de Container Insights no se pudo habilitar. Depende de
+**Network Flow Monitor**, y el entorno **AWS Academy Learner Lab** no autoriza
+ese servicio: la operación falla por permisos sobre
+`networkflowmonitor:ListMonitors`, que la política del laboratorio no concede y
+que la cuenta del alumno no puede ampliar. Las métricas de nodos, pods y
+contenedores y los registros del plano de control sí quedan disponibles; lo que
+falta es el grafo de dependencias entre servicios.
+
+---
+
+## ✅ Cumplimiento y calidad
+
+El job `analisis-seguridad` del CI ejecuta **tres compuertas en orden** dentro
+del mismo job. Los pasos de un job de GitHub Actions corren en secuencia y el
+job se detiene en el primero que falla, por lo que el orden define qué alcanza a
+ejecutarse:
+
+| # | Compuerta | Qué revisa | Qué pasa si falla |
+|---|-----------|------------|-------------------|
+| 1 | `bash scripts/auditoria.sh` | Verificaciones de cumplimiento del propio repositorio: que el `Dockerfile` corra con un usuario distinto de `root`; que no haya credenciales en claro en archivos versionados (incluido `.env.example`, del que solo se toleran los valores de ejemplo declarados en el script); que el quality gate de SonarCloud esté en modo bloqueante en `ci.yml`; que Snyk corra con `--severity-threshold=high`; que exista `.github/dependabot.yml`; y que JaCoCo esté declarado en `pom.xml` | Imprime cada verificación con `OK` o `FALLA`, el total de verificaciones ejecutadas y el número de fallas, y sale con código 1. Snyk y SonarCloud no se ejecutan |
+| 2 | `snyk/actions/maven@v1.0.0` con `--severity-threshold=high` | Vulnerabilidades conocidas en el árbol de dependencias Maven. La acción está fijada a un tag de release, no a `@master`, para que el código que corre en el pipeline no cambie sin que el repositorio lo registre | El paso falla y SonarCloud no se ejecuta. Solo cortan el pipeline las vulnerabilidades de severidad alta o crítica: las menores quedan como información |
+| 3 | `./mvnw -B verify sonar:sonar -Dsonar.qualitygate.wait=true` | Análisis estático en SonarCloud del proyecto `maxhernandezg_msv-despacho`, con la cobertura de JaCoCo generada en la misma fase `verify` | `qualitygate.wait=true` deja el job esperando el veredicto de SonarCloud y lo hace fallar si no se cumple: el umbral de calidad es una condición del pipeline, no un informe que se pueda ignorar |
+
+**Efecto sobre la entrega.** `docker-build` declara
+`needs: [build-test, analisis-seguridad]` y `despliegue-simulado` declara
+`needs: docker-build`. Si cualquiera de las tres compuertas falla, el job queda
+en rojo y los dos jobs siguientes no se ejecutan: **no se construye la imagen y
+no se levanta el entorno simulado**. Al estar el check asociado al Pull Request,
+el cambio tampoco se integra a `main`, que es la rama que dispara el CD.
+
+**Dependabot.** Fuera de los workflows, `.github/dependabot.yml` revisa
+**semanalmente** las dependencias Maven y las versiones de las propias actions,
+y abre un Pull Request por cada actualización. Las **versiones mayores quedan
+excluidas** (`update-types: ["version-update:semver-major"]` en `ignore`), de
+modo que cada PR automático entra al mismo CI con posibilidades reales de quedar
+en verde en lugar de llegar roto por un cambio incompatible.
+
+---
+
+## 🧭 Decisiones técnicas sustentadas en los datos
+
+Las métricas y las compuertas no son solo evidencia: son los datos con los que
+se ajusta la configuración del sistema. Cada decisión de abajo se toma
+comparando una métrica concreta con un valor que está escrito en este
+repositorio.
+
+- **Dimensionar `requests` y `limits` del Deployment.**
+  `container_memory_usage_bytes{name="despacho"}` se compara con los valores de
+  `k8s/despacho.yaml`: `requests.memory: 512Mi` y `limits.memory: 1Gi`. Si el
+  consumo en régimen estable se mantiene muy por debajo del *request*, bajarlo
+  permite que el *scheduler* acomode más pods en los dos nodos `t3.medium`; si
+  se acerca al límite de 1 Gi, hay que subirlo antes de que el kubelet mate el
+  contenedor por OOM. El mismo razonamiento aplica a
+  `container_cpu_usage_seconds_total` frente a `requests.cpu: 250m` y
+  `limits.cpu: 1000m`.
+- **Decidir si subir réplicas en el HPA.** El `HorizontalPodAutoscaler` escala
+  por CPU al 50% entre 2 y 3 réplicas. Si la **latencia p95** sube mientras la
+  CPU se mantiene bajo el 50%, el cuello de botella no es CPU y agregar réplicas
+  no lo resuelve: el dato apunta a la base de datos o al pool de conexiones. Si
+  p95 sube junto con la CPU y el HPA ya está en `maxReplicas: 3`, el límite es
+  el techo del propio HPA y corresponde subirlo, teniendo en cuenta que
+  `topologySpreadConstraints` con `maxSkew: 1` y `whenUnsatisfiable:
+  DoNotSchedule` exige capacidad en las dos zonas de disponibilidad.
+- **Decidir un rollback.** Un salto sostenido en la **tasa de 5xx** justo
+  después de un rollout es la señal para volver atrás. La imagen se publica
+  etiquetada con el SHA del commit (`deploy-eks.yml`), así que el rollback es
+  apuntar al SHA anterior con `kubectl set image` o deshacer el rollout con
+  `kubectl rollout undo`, sin esperar a reproducir el error en local. La
+  **disponibilidad** (`up`) distingue el caso contrario: si el `up` cae a 0, el
+  problema no es el código que responde mal sino el pod que no responde, y la
+  revisión parte por los eventos del Deployment y la `readinessProbe`.
+- **Decidir sobre el propio pipeline.** El **tiempo de despliegue** que el job
+  `despliegue-simulado` publica en el resumen muestra cuánto tarda el stack en
+  quedar operativo; es la cifra contra la que se evalúa si vale la pena ajustar
+  los `initialDelaySeconds` de las sondas (40 s y 90 s), que hoy son la mayor
+  espera del arranque. La **cobertura de JaCoCo** que SonarCloud evalúa indica
+  dónde escribir las próximas pruebas: las clases con cobertura baja son las que
+  harán fallar el quality gate en el siguiente cambio que las toque.
 
 ---
 

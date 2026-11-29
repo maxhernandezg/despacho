@@ -39,7 +39,7 @@ spec:
       containers:
         - name: despacho
           # El pipeline reemplaza el tag :latest por el SHA del commit en cada deploy.
-          image: 456597982359.dkr.ecr.us-east-1.amazonaws.com/despacho:latest
+          image: 159719490741.dkr.ecr.us-east-1.amazonaws.com/despacho:latest
           ports:
             - containerPort: 8081
           env:
@@ -63,13 +63,19 @@ spec:
             limits:
               cpu: "1000m"
               memory: "1Gi"
+          # Grupos de sondas de Spring Boot Actuator
+          # (management.endpoint.health.probes.enabled=true): el puerto abierto
+          # ya no alcanza, el pod entra al Service cuando la aplicacion se
+          # declara lista.
           readinessProbe:
-            tcpSocket:
+            httpGet:
+              path: /actuator/health/readiness
               port: 8081
             initialDelaySeconds: 40
             periodSeconds: 10
           livenessProbe:
-            tcpSocket:
+            httpGet:
+              path: /actuator/health/liveness
               port: 8081
             initialDelaySeconds: 90
             periodSeconds: 20

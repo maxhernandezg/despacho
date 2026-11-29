@@ -1,0 +1,21 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: venta
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["venta:8080"]
+
+  - job_name: despacho
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["despacho:8081"]
+
+  - job_name: cadvisor
+    static_configs:
+      - targets: ["cadvisor:8080"]
