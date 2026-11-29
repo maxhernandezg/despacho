@@ -1080,6 +1080,50 @@ está escrito en este repositorio.
 
 ---
 
+## 📸 Evidencia de ejecución
+
+Las capturas están en `docs/evidencia/`. **No ilustran una configuración: son el
+estado observado del sistema corriendo.**
+
+### En el clúster
+
+![Pods en ejecución en EKS](docs/evidencia/01-pods-ejecutando-eks.jpg)
+
+Los cinco pods del namespace `innovatech` en `Running`: las réplicas de venta y
+despacho más la base de datos. Es el resultado del workflow `deploy-eks.yml`,
+no de un `kubectl apply` a mano.
+
+![Nodos y grupo de nodos](docs/evidencia/03-nodos-y-grupo-eks.jpg)
+
+El grupo de nodos, ampliado de dos a tres cuando el planificador dejó de poder
+ubicar pods: una `t3.medium` admite **17 pods** como máximo y los
+`topologySpreadConstraints` impedían amontonarlos en el nodo restante.
+
+![Registros del plano de control en CloudWatch](docs/evidencia/02-cloudwatch-logs-plano-control.jpg)
+
+Los flujos del plano de control llegando a CloudWatch Logs bajo
+`/aws/eks/innovatech-eks/cluster`.
+
+### Métricas y logs
+
+![Tablero de Grafana](docs/evidencia/04-grafana-dashboard-microservicios.jpg)
+
+El tablero bajo carga real: disponibilidad, peticiones por segundo, errores 5xx
+en cero, latencia p95 y el diente de sierra que deja el recolector de basura en
+la memoria de la JVM.
+
+![Logs en Grafana vía Loki](docs/evidencia/06-grafana-logs-loki.jpg)
+
+Los logs consultados **desde el mismo tablero**, con `nivel` y `servicio` como
+etiquetas: altas en `INFO`, intentos sobre identificadores inexistentes en
+`WARN`.
+
+![Paneles de cAdvisor sin datos](docs/evidencia/05-grafana-paneles-cadvisor-sin-datos.jpg)
+
+Se incluye también **la limitación**: sobre Docker Desktop los dos paneles de
+cAdvisor quedan vacíos, por la razón que explica la sección de observabilidad.
+Sobre un host Linux se llenan sin cambios.
+
 ## ⚡ Capa serverless
 
 Cola SQS + Lambdas (productor/consumidor) + API Gateway.
