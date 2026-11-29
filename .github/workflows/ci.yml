@@ -70,11 +70,11 @@ jobs:
       # Tag de release fijo en vez de @master: una referencia mutable cambia el
       # codigo que corre en el pipeline sin que el repositorio registre nada.
       - name: Escaneo de vulnerabilidades con Snyk
-        uses: snyk/actions/maven@v1.0.0
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
-        with:
-          args: --severity-threshold=high
+        run: |
+          npm install -g snyk
+          snyk test --severity-threshold=high
 
       - name: Analisis SonarCloud y quality gate
         env:
