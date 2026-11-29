@@ -914,6 +914,49 @@ debajo de su último parche, mediante propiedades:
 <micrometer.version>1.16.9</micrometer.version>
 ```
 
+#### Estado final: por qué el pipeline queda en rojo
+
+Las dos correcciones bajaron los hallazgos de **86 a 35** (10 críticos, 25
+altos). Para esos 35 Snyk **no ofrece ninguna versión corregida dentro de la
+rama 3.5.x**: sus propuestas apuntan todas a Spring Boot 4.0.x o superior.
+
+```
+Upgrade spring-boot-starter-web@3.5.16        to ...@4.0.0  to fix
+Upgrade spring-boot-starter-actuator@3.5.16   to ...@4.0.10 to fix
+Upgrade spring-boot-starter-test@3.5.16       to ...@4.0.10 to fix
+```
+
+La migración **se evaluó en serio**, no se descartó por comodidad: se probó en
+una rama aparte y *funciona*, con las 20 pruebas pasando y sin tocar
+`src/main/java`. Pero arrastra dos riesgos que no conviene asumir sin más
+verificación:
+
+1. **Jackson 3.** Spring Boot 4 lo trae por defecto y activa
+   `FAIL_ON_NULL_FOR_PRIMITIVES`. Como la entidad `Despacho` declara
+   `private int intento` y `private boolean despachado`, *todo* cuerpo JSON que
+   omita esos campos deja de deserializar: el POST pasa de 201 a 400 y el error
+   llega sin el envoltorio `ErrorMessage` de la aplicación. Es un cambio del
+   contrato de la API, no un detalle de pruebas.
+2. **springdoc 2.8.x → 3.x**, salto de versión mayor de una librería de terceros
+   cuya interfaz no alcanzó a validarse.
+
+**Se decidió no silenciar los hallazgos.** Se evaluó escribir un `.snyk` con
+exclusiones justificadas y fecha de expiración —la práctica habitual cuando no
+existe parche— y se descartó: dejaría el pipeline en verde a costa de ocultar 35
+vulnerabilidades reales que el equipo no ha corregido.
+
+> El pipeline queda **en rojo a propósito**. Ese rojo es el comportamiento
+> correcto de la compuerta, no una falla del proyecto: ante vulnerabilidades
+> críticas sin corregir, la construcción se detiene. `docker-build` y
+> `despliegue-simulado` quedan en `skipped` como consecuencia, y la evidencia
+> que aportaban está cubierta por `deploy-eks.yml` —independiente de esta
+> compuerta— y por el tablero de Grafana.
+
+La migración a Spring Boot 4 queda **planificada**, resolviendo el cambio de
+contrato en el *binding* de la petición (un DTO propio) en lugar de relajar la
+deserialización de toda la aplicación con un interruptor global.
+
+
 ---
 
 ## 🧭 Decisiones técnicas sustentadas en los datos
