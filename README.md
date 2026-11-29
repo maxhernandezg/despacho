@@ -414,6 +414,20 @@ El *datasource* y el dashboard se montan como volumen de solo lectura desde
 `observabilidad/grafana/provisioning/`, de modo que un Grafana recién creado ya
 trae el dashboard cargado.
 
+> **Los dos paneles de cAdvisor quedan vacíos sobre Docker Desktop en Windows.**
+> El contenedor arranca y expone unas 1.700 series, pero todas quedan
+> identificadas solo por `id="/docker/<hash>"`, sin la etiqueta `name` que usan
+> las consultas. Su propio log da la causa: no encuentra
+> `/rootfs/var/lib/docker/image/overlayfs/layerdb/mounts/<hash>/mount-id`,
+> porque Docker Desktop usa el controlador `overlayfs`, que no mantiene el
+> árbol `layerdb` del que cAdvisor lee los metadatos para resolver el nombre del
+> contenedor. Los montajes del `docker-compose.yml` son los estándar: sobre un
+> host Linux con `overlay2` —el runner de GitHub Actions y los nodos del
+> clúster— los paneles se llenan sin cambios. No se reescribió la consulta para
+> usar el `id` porque etiquetar los paneles con el hash en lugar del nombre los
+> vuelve ilegibles. Las métricas de la JVM y de las peticiones HTTP no dependen
+> de cAdvisor: vienen de Micrometer dentro de cada servicio.
+
 ### Cómo se levanta
 
 ```bash

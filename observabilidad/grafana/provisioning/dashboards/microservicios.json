@@ -1,7 +1,10 @@
 {
   "uid": "microservicios-innovatech",
   "title": "Microservicios Innovatech",
-  "tags": ["innovatech", "despacho", "venta"],
+  "tags": [
+    "venta",
+    "despacho"
+  ],
   "timezone": "browser",
   "editable": true,
   "schemaVersion": 39,
@@ -11,6 +14,7 @@
     "from": "now-1h",
     "to": "now"
   },
+  "timepicker": {},
   "templating": {
     "list": []
   },
@@ -27,16 +31,13 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 8,
-        "w": 8,
+        "h": 4,
+        "w": 24,
         "x": 0,
         "y": 0
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "min": 0,
-          "max": 1,
           "mappings": [
             {
               "type": "value",
@@ -59,22 +60,24 @@
       },
       "options": {
         "colorMode": "background",
-        "textMode": "value_and_name",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
         "reduceOptions": {
-          "calcs": ["lastNotNull"],
+          "calcs": [
+            "lastNotNull"
+          ],
           "fields": "",
           "values": false
         }
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "up{job=~\"venta|despacho\"}",
+          "refId": "A",
+          "instant": true,
           "legendFormat": "{{job}}",
-          "refId": "A"
+          "expr": "up{job=~\"venta|despacho\"}"
         }
       ]
     },
@@ -88,9 +91,9 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
-        "x": 8,
-        "y": 0
+        "w": 12,
+        "x": 0,
+        "y": 4
       },
       "fieldConfig": {
         "defaults": {
@@ -116,13 +119,9 @@
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (application) (rate(http_server_requests_seconds_count[1m]))",
+          "refId": "A",
           "legendFormat": "{{application}}",
-          "refId": "A"
+          "expr": "sum by (application) (rate(http_server_requests_seconds_count[1m]))"
         }
       ]
     },
@@ -136,9 +135,9 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
-        "x": 16,
-        "y": 0
+        "w": 12,
+        "x": 12,
+        "y": 4
       },
       "fieldConfig": {
         "defaults": {
@@ -147,7 +146,8 @@
             "drawStyle": "line",
             "lineWidth": 1,
             "fillOpacity": 10
-          }
+          },
+          "noValue": "0"
         },
         "overrides": []
       },
@@ -164,13 +164,9 @@
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (application) (rate(http_server_requests_seconds_count{status=~\"5..\"}[1m]))",
+          "refId": "A",
           "legendFormat": "{{application}}",
-          "refId": "A"
+          "expr": "sum by (application) (rate(http_server_requests_seconds_count{status=~\"5..\"}[1m]))"
         }
       ]
     },
@@ -186,7 +182,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 8
+        "y": 12
       },
       "fieldConfig": {
         "defaults": {
@@ -212,13 +208,9 @@
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "histogram_quantile(0.95, sum by (le, application) (rate(http_server_requests_seconds_bucket[5m])))",
+          "refId": "A",
           "legendFormat": "{{application}}",
-          "refId": "A"
+          "expr": "histogram_quantile(0.95, sum by (le, application) (rate(http_server_requests_seconds_bucket[5m])))"
         }
       ]
     },
@@ -234,7 +226,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 8
+        "y": 12
       },
       "fieldConfig": {
         "defaults": {
@@ -260,13 +252,9 @@
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (application) (jvm_memory_used_bytes{area=\"heap\"})",
+          "refId": "A",
           "legendFormat": "{{application}}",
-          "refId": "A"
+          "expr": "sum by (application) (jvm_memory_used_bytes{area=\"heap\"})"
         }
       ]
     },
@@ -282,7 +270,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 16
+        "y": 20
       },
       "fieldConfig": {
         "defaults": {
@@ -308,13 +296,9 @@
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (name) (rate(container_cpu_usage_seconds_total{name=~\"venta|despacho|postgres\"}[1m]))",
+          "refId": "A",
           "legendFormat": "{{name}}",
-          "refId": "A"
+          "expr": "sum by (name) (rate(container_cpu_usage_seconds_total{name=~\"venta|despacho|postgres\"}[1m]))"
         }
       ]
     },
@@ -330,7 +314,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 16
+        "y": 20
       },
       "fieldConfig": {
         "defaults": {
@@ -356,13 +340,9 @@
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "container_memory_usage_bytes{name=~\"venta|despacho|postgres\"}",
+          "refId": "A",
           "legendFormat": "{{name}}",
-          "refId": "A"
+          "expr": "container_memory_usage_bytes{name=~\"venta|despacho|postgres\"}"
         }
       ]
     }
