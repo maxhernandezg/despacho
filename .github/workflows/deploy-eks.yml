@@ -47,7 +47,6 @@ jobs:
       - name: Build y Push de la imagen
         env:
           IMAGE_TAG: ${{ github.sha }}
-          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
         run: |
           docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG \
                        -t $ECR_REGISTRY/$ECR_REPOSITORY:latest .
@@ -60,6 +59,7 @@ jobs:
       - name: Desplegar en EKS
         env:
           IMAGE_TAG: ${{ github.sha }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
         run: |
           if [ -z "$DB_PASSWORD" ]; then
             echo "El secreto DB_PASSWORD esta vacio: PostgreSQL no puede inicializarse" >&2
