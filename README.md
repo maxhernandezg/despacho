@@ -927,8 +927,8 @@ Upgrade spring-boot-starter-test@3.5.16       to ...@4.0.10 to fix
 ```
 
 La migración **se evaluó en serio**, no se descartó por comodidad: se probó en
-una rama aparte y *funciona*, con las 20 pruebas pasando y sin tocar
-`src/main/java`. Pero arrastra dos riesgos que no conviene asumir sin más
+la rama `intento-sb4-msv-despacho`, publicada en este repositorio, y *funciona*:
+las 20 pruebas pasan y no se toca `src/main/java`. Pero arrastra dos riesgos que no conviene asumir sin más
 verificación:
 
 1. **Jackson 3.** Spring Boot 4 lo trae por defecto y activa
