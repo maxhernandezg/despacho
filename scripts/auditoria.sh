@@ -48,6 +48,7 @@ buscar_credenciales() {
     xargs -0 grep -H -I -nEi '(password|secret|api_key)[[:space:]]*=[[:space:]]*[A-Za-z0-9]' 2>/dev/null |
     grep -v '\${' |
     grep -v 'secrets\.' |
+    grep -v '^scripts/auditoria\.sh:' |
     while IFS= read -r hallazgo; do
       local archivo resto contenido clave
       archivo=${hallazgo%%:*}
