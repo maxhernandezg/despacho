@@ -229,10 +229,26 @@ Conforme a las indicaciones de la evaluacion y a la politica institucional
      contribucion personal al proyecto. -->
 
 **Maximiliano Hernandez Gallardo:**
-_(completar)_
+Durante el desarrollo de esta evaluación pude comprender de manera práctica la
+importancia de la observabilidad dentro de una arquitectura basada en
+microservicios. La implementación de métricas, registros centralizados y
+paneles de monitoreo permitió obtener información objetiva sobre el
+comportamiento de las aplicaciones y tomar decisiones fundamentadas. Además,
+la experiencia de trabajar con EKS, GitHub Actions y herramientas de seguridad
+reforzó mi comprensión del enfoque DevOps, donde la automatización, la calidad
+y la seguridad deben estar presentes durante todo el ciclo de vida del
+software.
 
 **Marcos del Canto Vargas:**
-_(completar)_
+La experiencia permitió comprobar que un pipeline de integración y despliegue
+continuo no solo sirve para automatizar tareas, sino también para proteger la
+calidad del producto mediante compuertas de seguridad y validaciones
+automáticas. Uno de los aprendizajes más relevantes fue observar cómo los
+hallazgos detectados por Snyk influyeron directamente en las decisiones
+técnicas tomadas por el equipo. Asimismo, comprender las limitaciones reales
+de un entorno cloud administrado ayudó a distinguir entre problemas de
+infraestructura y aspectos propios del desarrollo de software, fortaleciendo
+la capacidad de análisis y resolución de problemas.
 
 ---
 
