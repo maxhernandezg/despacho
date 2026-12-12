@@ -39,7 +39,7 @@ spec:
       containers:
         - name: despacho
           # El pipeline reemplaza el tag :latest por el SHA del commit en cada deploy.
-          image: 159719490741.dkr.ecr.us-east-1.amazonaws.com/despacho:latest
+          image: 107810486506.dkr.ecr.us-east-1.amazonaws.com/despacho:latest
           ports:
             - containerPort: 8081
           env:

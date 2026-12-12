@@ -82,17 +82,42 @@ jobs:
         run: ./mvnw -B verify sonar:sonar -Dsonar.qualitygate.wait=true
 
   docker-build:
-    name: Validar construccion de la imagen Docker
+    name: Construir y publicar la imagen Docker
     needs: [build-test, analisis-seguridad]
     runs-on: ubuntu-latest
+    env:
+      IMAGE_NAME: maxhernandezg/msv-despacho
     steps:
       - name: Clonar repositorio
         uses: actions/checkout@v4
 
-      # No se publica la imagen: solo se valida que el Dockerfile construye.
-      # La publicacion a ECR y el despliegue ocurren en deploy-eks.yml (CD).
+      - name: Etiqueta corta del commit
+        id: etiqueta
+        run: echo "sha_corto=$(echo ${GITHUB_SHA} | cut -c1-7)" >> "$GITHUB_OUTPUT"
+
       - name: Construir imagen
         run: docker build -t despacho:${{ github.sha }} .
+
+      # La publicacion depende de needs: solo se alcanza con las pruebas y las
+      # tres compuertas de seguridad en verde. En un pull request no se publica
+      # porque los secretos no estan disponibles para forks.
+      - name: Iniciar sesion en Docker Hub
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Publicar en Docker Hub
+        if: github.event_name == 'push'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE_NAME }}:latest
+            ${{ env.IMAGE_NAME }}:${{ steps.etiqueta.outputs.sha_corto }}
 
   despliegue-simulado:
     name: Despliegue en entorno simulado
